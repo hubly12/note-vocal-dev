@@ -157,6 +157,13 @@ public final class DevChannel implements ModuleHost.DevPanel {
     }
 
     private long pollPeriod = 600_000;
+    private volatile String lastReason = "", toastedReason = "";
+
+    /** The last refusal as the player reads it, or empty (cleared when a check succeeds). */
+    public String lastReason() {
+        return lastReason;
+    }
+
 
     public void setPollPeriod(long ms) {
         pollPeriod = ms;
@@ -176,9 +183,16 @@ public final class DevChannel implements ModuleHost.DevPanel {
         try {
             poll();
         } catch (Refusal r) {
-            status = "거절됨 (" + r.stage().name().toLowerCase(java.util.Locale.ROOT) + "): " + r.getMessage();
+            String why = Reasons.korean(r);
+            status = why;
+            lastReason = why;
             LOG.warn("NoteVocal dev: release refused ({}): {}", r.stage(), r.getMessage());
             event("refused " + r.stage().name().toLowerCase(java.util.Locale.ROOT) + ": " + r.getMessage());
+            // once per distinct reason: the player sees why nothing loads, and a poll every ten minutes does not nag
+            if (!why.equals(toastedReason)) {
+                toastedReason = why;
+                toast.accept("노래 블록 개발 채널: " + why);
+            }
         } catch (IOException | RuntimeException e) {
             status = "확인 실패: " + e.getMessage();
             LOG.warn("NoteVocal dev: check failed", e);
@@ -193,6 +207,7 @@ public final class DevChannel implements ModuleHost.DevPanel {
     public boolean poll() throws Refusal, IOException {
         if (!consent()) return false;
         lastCheckMs = clock.getAsLong();
+        lastReason = "";
         byte[] manifest = fetcher.get(CHANNEL_FILES.get(0), MAX_MANIFEST);
         String sha = Release.sha256(manifest);
         int lastSeq;
@@ -228,6 +243,7 @@ public final class DevChannel implements ModuleHost.DevPanel {
         Files.write(rel.resolve("manifest.json"), manifest);
         Files.write(rel.resolve("manifest.json.sig"), sig);
         Files.write(rel.resolve("manifest.proof.json"), proof);
+        String notice = null;
         synchronized (lock) {
             state.lastSeq = m.seq();
             state.lastManifestSha = sha;
@@ -241,14 +257,22 @@ public final class DevChannel implements ModuleHost.DevPanel {
                 state.staged = new DevState.Slot(m.seq(), m.module().version(), m.module().sha256());
                 stagedNeedsRestart = m.module().requiresRestart();
                 status = "새 버전 " + m.module().version() + " 준비됨" + (stagedNeedsRestart ? " (다시 시작해야 적용돼요)" : "");
+                // Tell the player once per module when nothing will apply it by itself (an applied module toasts on its own)
+                if (!m.module().sha256().equals(noticedSha) && (stagedNeedsRestart || !state.autoApply)) {
+                    noticedSha = m.module().sha256();
+                    notice = "새 버전 " + m.module().version() + " 준비됨 · " + (stagedNeedsRestart ? "다시 시작하면 적용돼요" : "K 메뉴에서 적용");
+                }
             }
             save();
         }
+        if (notice != null) toast.accept(notice);
         event("staged " + m.module().version() + " seq " + m.seq());
         return true;
     }
 
     private boolean stagedNeedsRestart;
+    /** The staged module the player was told about (this session). */
+    private String noticedSha = "";
 
     // ----- applying (client thread)
 
@@ -395,6 +419,12 @@ public final class DevChannel implements ModuleHost.DevPanel {
             return new ModuleHost.DevFacts(origin, files, pollPeriod / 1000, HttpFetcher.USER_AGENT, dir.getFileName().toString(), origin + "verify.html",
                 r.slot().version, r.slot().seq, r.slot().sha256, s == null ? "" : s.repo(), s == null ? "" : s.commit());
         }
+    }
+
+    /** The running module's slot, or null. */
+    public DevState.Slot runningModule() {
+        ModuleRunner.Running r = runner.running();
+        return r == null ? null : r.slot();
     }
 
     @Override

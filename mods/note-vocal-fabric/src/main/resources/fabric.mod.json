@@ -12,6 +12,9 @@
     "client": ["kr.noteblock.notevocal.release.ReleaseEntry"],
     "modmenu": ["kr.noteblock.notevocal.release.ModMenuCompat"]
   },
+  "breaks": {
+    "notevocal-dev": "*"
+  },
   "depends": {
     "fabricloader": ">=0.20.0",
     "fabric-api": "*",

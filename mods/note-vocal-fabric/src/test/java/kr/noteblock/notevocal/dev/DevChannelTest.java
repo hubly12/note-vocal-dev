@@ -435,6 +435,77 @@ class DevChannelTest {
         assertEquals("0.5.0-dev.2", runner.running().slot().version);
     }
 
+    private long readyToasts() {
+        return toasts.stream().filter(t -> t.contains("준비됨")).count();
+    }
+
+    @Test
+    void aRefusalIsToastedOncePerDistinctReasonAndReadableInKorean() throws Exception {
+        channel.setConsent(true);
+        channel.stopPolling();
+        TestRelease.Spec s = spec(1, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "ok"));
+        s.allow = List.of("99999999-2222-4333-8444-555555555555");
+        publish(s);
+        channel.pollQuietly();
+        assertEquals(1, toasts.size());
+        assertTrue(toasts.getFirst().contains("테스터 명단에 내 계정이 없어요"), toasts.getFirst());
+        assertEquals("테스터 명단에 내 계정이 없어요", channel.lastReason());
+        assertEquals("테스터 명단에 내 계정이 없어요", channel.status());
+        channel.pollQuietly();
+        channel.pollQuietly();
+        assertEquals(1, toasts.size(), "the same reason is not toasted again");
+        // another reason is: the release now needs a newer loader
+        TestRelease.Spec t = spec(2, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "ok"));
+        t.loaderMin = "9.0.0";
+        publish(t);
+        channel.pollQuietly();
+        assertEquals(2, toasts.size());
+        assertTrue(toasts.getLast().contains("로더가 오래됐어요 (필요: 9.0.0)"), toasts.getLast());
+        // a check that is accepted clears the reason
+        publish(spec(3, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "ok")));
+        channel.pollQuietly();
+        assertEquals("", channel.lastReason());
+    }
+
+    @Test
+    void aStagedModuleIsAnnouncedOncePerModule() throws Exception {
+        install(1, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "ok"));
+        // applied by itself: its own toast, no "ready" notice
+        publish(spec(2, "0.5.0-dev.2", TestModules.module("0.5.0-dev.2", "ok")));
+        assertTrue(channel.poll());
+        channel.tick();
+        assertEquals(0, readyToasts());
+        channel.setAutoApply(false);
+        byte[] next = TestModules.module("0.5.0-dev.3", "ok");
+        publish(spec(3, "0.5.0-dev.3", next));
+        assertTrue(channel.poll());
+        assertEquals(1, readyToasts());
+        assertTrue(toasts.getLast().contains("0.5.0-dev.3") && toasts.getLast().contains("K 메뉴"), toasts.getLast());
+        // the same module re-issued (a new seq: tester list only) while it waits, and polls that find nothing new: no second notice
+        publish(spec(4, "0.5.0-dev.3", next));
+        assertTrue(channel.poll());
+        assertFalse(channel.poll());
+        channel.tick();
+        assertEquals(1, readyToasts());
+        // the running module re-issued: silent as well
+        channel.apply();
+        long before = toasts.size();
+        publish(spec(5, "0.5.0-dev.3", next));
+        assertTrue(channel.poll());
+        assertEquals(before, toasts.size());
+    }
+
+    @Test
+    void aModuleThatNeedsARestartIsAnnouncedAsSuch() throws Exception {
+        install(1, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "ok"));
+        TestRelease.Spec s = spec(2, "0.5.0-dev.2", TestModules.module("0.5.0-dev.2", "ok"));
+        s.requiresRestart = true;
+        publish(s);
+        assertTrue(channel.poll());
+        assertEquals(1, readyToasts());
+        assertTrue(toasts.getLast().contains("다시 시작하면 적용돼요"), toasts.getLast());
+    }
+
     @Test
     void aReleaseThatNeedsARestartStartsAtTheNextLaunch() throws Exception {
         install(1, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "ok"));

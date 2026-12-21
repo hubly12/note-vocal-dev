@@ -60,8 +60,16 @@ public final class DevEntry implements ClientModInitializer {
         return id == null ? null : id.toString();
     }
 
+    /** The loader's own screen (no module runs, or Mod Menu's button). */
+    static Screen loaderScreen(Screen parent) {
+        return new LoaderScreen(parent, channel, channel.facts().verifyUrl());
+    }
+
     private static void tick(Minecraft mc) {
+        Origin.tick(mc);
         DevChannel ch = channel;
+        // with no module running there is no K menu: the loader answers the key itself
+        if (ch.consent() && ch.runningModule() == null && mc.gui.screen() == null && PlatformHost.menuKeyClicked()) mc.gui.setScreen(loaderScreen(null));
         if (!ch.consent()) {
             if (!consentAsked && mc.gui.screen() instanceof TitleScreen) {
                 consentAsked = true;

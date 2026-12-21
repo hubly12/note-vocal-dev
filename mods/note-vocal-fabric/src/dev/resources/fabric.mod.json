@@ -9,9 +9,10 @@
   "environment": "client",
   "mixins": ["notevocal-dev.mixins.json"],
   "entrypoints": {
-    "client": ["kr.noteblock.notevocal.dev.DevEntry"]
+    "client": ["kr.noteblock.notevocal.dev.DevEntry"],
+    "modmenu": ["kr.noteblock.notevocal.dev.DevModMenu"]
   },
-  "conflicts": {
+  "breaks": {
     "notevocal": "*"
   },
   "depends": {

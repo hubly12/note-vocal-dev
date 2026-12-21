@@ -2,9 +2,9 @@ plugins { id 'net.fabricmc.fabric-loom' version '1.19.7' }
 // One release jar for Minecraft 26.3 and 26.4, compiled against 26.4 like note-camera-fabric. -Pmc=26.3 only points the
 // development runs (runVocalCheck, ...) and the compile check at 26.3.
 def mc = project.findProperty('mc') ?: '26.4'
-def fabricApiVersions = ['26.4': '0.169.4+26.4', '26.3': '0.165.0+26.3']
+def fabricApiVersions = ['26.4.1': '0.170.0+26.4.1', '26.4': '0.169.4+26.4', '26.3': '0.165.0+26.3']
 if (!fabricApiVersions.containsKey(mc)) throw new GradleException("Unsupported -Pmc=${mc}; use one of ${fabricApiVersions.keySet()}")
-version = '0.4.0'
+version = '0.4.1'
 group = 'kr.noteblock'
 base { archivesName = 'note-vocal-fabric' }
 // build/libs/note-vocal-fabric-<version>-mc<mc>.jar: compiled against that Minecraft; every jar also runs on the other version (checked by the dev runs on both).
@@ -62,7 +62,7 @@ sourceSets {
 dependencies {
     testImplementation sourceSets.dev.output
 }
-def devLoaderVersion = project.findProperty('devLoaderVersion') ?: '0.2.2'
+def devLoaderVersion = project.findProperty('devLoaderVersion') ?: '0.2.3'
 def moduleVersion = project.findProperty('moduleVersion') ?: '0.6.0-dev.4'
 
 test {
@@ -86,10 +86,11 @@ loom {
             source(sourceSets.devRun)
             runDir = project.findProperty('vrun') ?: 'run/dev'
             if (project.hasProperty('server')) programArgs '--quickPlayMultiplayer', project.property('server')
+            if (project.hasProperty('single')) programArgs '--quickPlaySingleplayer', project.property('single')
             programArgs '--username', project.findProperty('user') ?: 'VocalTester'
             if (project.hasProperty('vuuid')) programArgs '--uuid', project.property('vuuid')
             property 'fabric.addMods', project.findProperty('devmods') ?: ''
-            ['origin', 'pins', 'events', 'poll', 'consent', 'state'].each { k ->
+            ['origin', 'pins', 'events', 'poll', 'consent', 'state', 'loaderscreen'].each { k ->
                 if (project.hasProperty('devtest.' + k)) property 'notevocal.devtest.' + k, project.property('devtest.' + k)
             }
             property 'notevocal.dll', project.findProperty('dll') ?: nativeDll.absolutePath
@@ -284,6 +285,8 @@ tasks.register('verifyReleaseNoDevCode') {
                 forbiddenNames.each { if (e.name =~ it) problems << "entry ${e.name}" }
                 if (!e.name.endsWith('.class') && !e.name.endsWith('.json')) return
                 def text = new String(zip.getInputStream(e).bytes, java.nio.charset.StandardCharsets.ISO_8859_1)
+                // the release descriptor may name the dev loader as a mod it breaks with (that is its only mention)
+                if (e.name == 'fabric.mod.json') text = text.replace('"breaks": {\n    "notevocal-dev": "*"\n  }', '').replace('"breaks":{"notevocal-dev":"*"}', '')
                 forbiddenStrings.each { if (text.contains(it)) problems << "${e.name} refers to ${it}" }
                 if (e.name.endsWith('.class')) {
                     def sup = superNameOf(zip.getInputStream(e).bytes)

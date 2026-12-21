@@ -41,6 +41,22 @@ final class Origin {
         }
     }
 
+    private static int shotTicks;
+
+    /** {@code -Dnotevocal.devtest.loaderscreen=<dir>}: opens the loader's own screen once the title screen is up and saves a screenshot of it there. */
+    static void tick(net.minecraft.client.Minecraft mc) {
+        String dir = System.getProperty("notevocal.devtest.loaderscreen");
+        if (dir == null || !(mc.gui.screen() instanceof net.minecraft.client.gui.screens.TitleScreen || mc.gui.screen() instanceof LoaderScreen)) return;
+        if (mc.gui.screen() instanceof net.minecraft.client.gui.screens.TitleScreen && shotTicks == 0) {
+            shotTicks = 1;
+            mc.gui.setScreen(DevEntry.loaderScreen(null));
+        } else if (shotTicks > 0 && ++shotTicks == 240) {
+            net.minecraft.client.Screenshot.grab(new java.io.File(dir), "loader-screen.png", mc.gameRenderer.mainRenderTarget(), 1, m -> {
+            });
+            event("shot loader-screen");
+        }
+    }
+
     static void event(String line) {
         String p = System.getProperty("notevocal.devtest.events");
         if (p == null) return;

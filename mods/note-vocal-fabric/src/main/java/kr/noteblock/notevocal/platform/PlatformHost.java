@@ -47,6 +47,12 @@ public final class PlatformHost {
     private static boolean initialized;
     private static AudioCore audio;
 
+    /** True once per press of the menu key: for the loader's own screen, when no module is there to answer it. */
+    public static boolean menuKeyClicked() {
+        KeyMapping k = KEYS.get("menu");
+        return k != null && k.consumeClick();
+    }
+
     private PlatformHost() {
     }
 

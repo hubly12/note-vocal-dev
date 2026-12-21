@@ -74,6 +74,11 @@ const ReleaseVerify = (() => {
         "version": "0.2.2",
         "sha256": "3d9f07d03a322f854338e96de386c7798f6135aa2192b71c2a79fe60792e6206",
         "built": "2026-12-21"
+      },
+      {
+        "version": "0.2.3",
+        "sha256": "3364707c2fc65a82324f38fbe205d0f9f17cf7356bcbdf833e641a31990024d5",
+        "built": "2026-12-21"
       }
     ]
   }/*end-loaders*/;
