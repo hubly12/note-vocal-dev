@@ -62,7 +62,7 @@ sourceSets {
 dependencies {
     testImplementation sourceSets.dev.output
 }
-def devLoaderVersion = project.findProperty('devLoaderVersion') ?: '0.3.0'
+def devLoaderVersion = project.findProperty('devLoaderVersion') ?: '0.3.1'
 def moduleVersion = project.findProperty('moduleVersion') ?: '0.6.0-dev.6'
 
 test {
@@ -73,6 +73,9 @@ test {
     systemProperty 'notevocal.module.jar', file("build/libs/notevocal-module-${moduleVersion}.jar").absolutePath
     // The engine test loads the real DLL when there is one (see EngineTest).
     systemProperty 'notevocal.dll', nativeDll.absolutePath
+    // the loader jar as built: BuiltInNativeTest loads the engine from it the way a player's game does, without the property above
+    dependsOn 'devLoaderJar'
+    systemProperty 'notevocal.test.loaderJar', layout.buildDirectory.file("libs/note-vocal-dev-${devLoaderVersion}+mc${mc}.jar").get().asFile.absolutePath
     jvmArgs '--enable-native-access=ALL-UNNAMED'
     testLogging { events 'passed', 'failed', 'skipped'; exceptionFormat 'full' }
 }
@@ -93,7 +96,8 @@ loom {
             ['origin', 'pins', 'events', 'poll', 'consent', 'state', 'loaderscreen', 'loaderkey', 'consentshot', 'faketitle', 'nativechoice'].each { k ->
                 if (project.hasProperty('devtest.' + k)) property 'notevocal.devtest.' + k, project.property('devtest.' + k)
             }
-            property 'notevocal.dll', project.findProperty('dll') ?: nativeDll.absolutePath
+            // -Pdll=none: no override, the engine inside the loader jar is used (what a player's game does)
+            if (project.findProperty('dll') != 'none') property 'notevocal.dll', project.findProperty('dll') ?: nativeDll.absolutePath
             if (project.hasProperty('wav')) property 'notevocal.wav', project.property('wav')
             property 'notevocal.fixedMaster', '1'
             vmArg '--enable-native-access=ALL-UNNAMED'
@@ -127,14 +131,15 @@ processResources {
     filesMatching('fabric.mod.json') { expand version: project.version }
     if (nativeDll.isFile()) {
         inputs.file nativeDll
-        from(nativeDll) { into 'natives/windows-x86_64' }
+        // the name inside the jar is fixed (NativeLoader looks for exactly this), whatever the input file is called
+        from(nativeDll) { into 'natives/windows-x86_64'; rename { 'note_vocal.dll' } }
     }
     // Other platforms: <nativesDir>/<os>-<arch>/<library file>, packed when present.
     nativeLibs.each { dir, name ->
         def f = new File(nativesDir, "${dir}/${name}")
         if (f.isFile()) {
             inputs.file f
-            from(f) { into "natives/${dir}" }
+            from(f) { into "natives/${dir}"; rename { name } }
         }
     }
 }
@@ -316,4 +321,29 @@ tasks.register('verifyDevLoaderIsProduction') {
         logger.lifecycle("PASS: ${jarFile.name} is the production loader (fixed origin, no test hooks)")
     }
 }
-tasks.named('check') { dependsOn tasks.named('verifyReleaseIsolation'), tasks.named('verifyReleaseNoDevCode'), tasks.named('verifyDevLoaderIsProduction') }
+// The native engines inside a jar: exactly the four paths NativeLoader looks for (a wrong file name once shipped a loader that could not find its own engine on Windows).
+// -PallowPartialNatives lets a development build leave platforms out; anything else under natives/ is always an error.
+def expectedNatives = ['natives/windows-x86_64/note_vocal.dll', 'natives/linux-x86_64/libnote_vocal.so', 'natives/macos-aarch64/libnote_vocal.dylib', 'natives/macos-x86_64/libnote_vocal.dylib']
+def checkNatives = { File jarFile ->
+    def found = [] as Set
+    new java.util.zip.ZipFile(jarFile).withCloseable { zip ->
+        zip.entries().each { e -> if (!e.directory && e.name.startsWith('natives/')) { found << e.name; if (e.size < 100_000) throw new GradleException("${jarFile.name}: ${e.name} is too small to be a native engine (${e.size} bytes)") } }
+    }
+    def extra = found - expectedNatives, missing = expectedNatives - found
+    if (!extra.isEmpty()) throw new GradleException("${jarFile.name}: unexpected native files ${extra}")
+    if (!missing.isEmpty() && !project.hasProperty('allowPartialNatives')) throw new GradleException("${jarFile.name}: missing native files ${missing} (-PallowPartialNatives for a development build)")
+    // the names NativeLoader builds must be the ones in the list
+    def src = file('src/main/java/kr/noteblock/notevocal/audio/NativeLoader.java').text
+    ['"natives/windows-" + cpu + "/note_vocal.dll"', '"natives/macos-" + cpu + "/libnote_vocal.dylib"', '"natives/linux-" + cpu + "/libnote_vocal.so"'].each {
+        if (!src.contains(it)) throw new GradleException("NativeLoader no longer builds ${it}: update expectedNatives in build.gradle")
+    }
+    logger.lifecycle("PASS: ${jarFile.name} holds the native engines NativeLoader looks for (${found.size()} of ${expectedNatives.size()})")
+}
+tasks.register('verifyNativeNames') {
+    dependsOn tasks.named('jar'), tasks.named('devLoaderJar')
+    doLast {
+        checkNatives(tasks.named('jar').get().archiveFile.get().asFile)
+        checkNatives(tasks.named('devLoaderJar').get().archiveFile.get().asFile)
+    }
+}
+tasks.named('check') { dependsOn tasks.named('verifyReleaseIsolation'), tasks.named('verifyReleaseNoDevCode'), tasks.named('verifyDevLoaderIsProduction'), tasks.named('verifyNativeNames') }
