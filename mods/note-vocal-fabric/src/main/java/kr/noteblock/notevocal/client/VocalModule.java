@@ -36,8 +36,12 @@ public final class VocalModule implements NoteVocalModule {
     private static boolean firstRunShown;
     private static boolean openMenu, openSettings, openVoices, noticeShown;
     private static net.minecraft.client.multiplayer.ClientLevel lastLevel;
-    private static long joinedTick;
+    private static long joinedTick, lastHelloTick;
     private static int helloTries;
+    /** The connection of the last join: a proxy server switch makes a new one (configuration phase again), which is a new server that has to be greeted. */
+    private static Object lastConnection;
+    /** After this many ticks without an answer the mod stops asking by itself (the K menu has a button for more). */
+    private static final long HELLO_GIVE_UP = 20L * 90;
     static String version = "0";
     private static final int BLOCKS_PER_KEY = 2048, EDITS_PER_KEY = Messages.MAX_EDIT;
 
@@ -183,6 +187,7 @@ public final class VocalModule implements NoteVocalModule {
         SessionController.reset();
         helloTries = 0;
         joinedTick = VocalHooks.tick;
+        lastConnection = client.getConnection();
         if (!VocalAudio.available()) {
             if (!noticeShown && client.player != null) {
                 noticeShown = true;
@@ -192,6 +197,17 @@ public final class VocalModule implements NoteVocalModule {
             return;
         }
         VocalNet.sendHelloBoth(version);
+        lastHelloTick = VocalHooks.tick;
+        helloTries = 1;
+    }
+
+    /** The K menu's "다시 연결 시도": asks the server again and keeps asking for a while. */
+    static void retryHello() {
+        if (!VocalAudio.available()) return;
+        helloTries = 0;
+        joinedTick = VocalHooks.tick;
+        VocalNet.sendHelloBoth(version);
+        lastHelloTick = VocalHooks.tick;
         helloTries = 1;
     }
 
@@ -202,11 +218,19 @@ public final class VocalModule implements NoteVocalModule {
         VocalHooks.reset();
         SessionController.reset();
         lastLevel = null;
+        lastConnection = null;
     }
 
     private static void tick(Minecraft mc) {
         VocalHooks.tick(mc);
         if (mc.level == null || mc.player == null) return;
+        Object connection = mc.getConnection();
+        if (connection != lastConnection) {
+            // a new connection object without a join event (a server switch through a proxy re-enters the configuration phase): a new server, greet it
+            boolean seenBefore = lastConnection != null;
+            lastConnection = connection;
+            if (seenBefore) onJoin(mc);
+        }
         if (mc.level != lastLevel) {
             // another world or dimension: what sang there is silenced, what was known about its blocks is dropped
             if (lastLevel != null) {
@@ -229,8 +253,10 @@ public final class VocalModule implements NoteVocalModule {
             firstRunShown = true;
             if (System.getProperty("notevocal.check") == null) mc.gui.setScreen(new FirstRunScreen(null));
         }
-        if (!VocalState.helloed && helloTries < 4 && VocalHooks.tick - joinedTick > 100L * helloTries) {
+        // unanswered: after the join, again at 5, 10 and 15 s, then every 10 s until 90 s (a proxy server switch can swallow the first ones)
+        if (!VocalState.helloed && VocalHooks.tick - joinedTick < HELLO_GIVE_UP && VocalHooks.tick - lastHelloTick >= (helloTries < 4 ? 100 : 200)) {
             VocalNet.sendHelloBoth(version);
+            lastHelloTick = VocalHooks.tick;
             helloTries++;
         }
         VocalAudio.tick(mc);

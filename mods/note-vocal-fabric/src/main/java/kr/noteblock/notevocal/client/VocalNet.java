@@ -132,6 +132,7 @@ final class VocalNet {
      * the newest. The mod adopts the protocol of the latest answer, so nobody waits for a timeout.
      */
     static void sendHelloBoth(String modVersion) {
+        LOG.info("NoteVocal hello sent to the server (protocol 1 and {}), no answer yet: {}", Messages.PROTOCOL, !VocalState.helloed);
         sendHello(modVersion, 1);
         sendHello(modVersion, Messages.PROTOCOL);
     }

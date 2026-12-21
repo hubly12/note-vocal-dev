@@ -38,6 +38,11 @@ public final class MenuScreen extends VScreen {
         centered(y, info);
         y += 16;
         BlockPos looked = lookedAt();
+        if (!VocalState.helloed) button(x, y, w, "서버에 다시 연결 시도 (노래 블록 기능 확인)", "서버에 인사를 다시 보내요. 서버를 옮긴 뒤에 이 서버에 기능이 있는데도 없다고 나오면 눌러 보세요", () -> {
+            VocalModule.retryHello();
+            rebuildWidgets();
+        });
+        if (!VocalState.helloed) y += 24;
         Button edit = button(x, y, w, looked == null ? "보고 있는 노트 블록 편집 (노트 블록을 보고 열어 주세요)" : "보고 있는 노트 블록 편집", () ->
             Minecraft.getInstance().gui.setScreen(new BlockEditorScreen(this, looked)));
         edit.active = looked != null && VocalState.helloed;

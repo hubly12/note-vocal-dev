@@ -360,6 +360,10 @@ public final class CheckRun {
         String[] w = line.split(" ", 2);
         String rest = w.length > 1 ? w[1] : "";
         switch (w[0]) {
+            case "hello-state" -> {
+                say("hello-state helloed=" + VocalState.helloed + " protocol=" + VocalState.protocol + " tick=" + VocalHooks.tick);
+                finishNow();
+            }
             case "wait-hello" -> waiting = "hello";
             case "voice" -> {
                 voicesSeen = VocalState.voiceVersion;
