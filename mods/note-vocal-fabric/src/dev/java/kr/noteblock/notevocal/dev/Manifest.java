@@ -13,11 +13,39 @@ import java.util.regex.Pattern;
 
 /** The signed manifest ({@code manifest.json}) and the loader's rules on it. Only read after the signature and the proof passed. */
 public record Manifest(int seq, long issuedMs, long expiresMs, String loaderMin, List<String> mc, Module module, List<String> allow,
-                       List<Integer> revoked, List<String> notes) {
+                       Hashed allowHashed, List<Integer> revoked, List<String> notes) {
     public static final long MAX_VALID_MS = 30L * 86_400_000L, FUTURE_SKEW_MS = 120_000L;
     private static final Pattern ISO = Pattern.compile("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ");
-    private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}"), SALT = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern URL = Pattern.compile("[A-Za-z0-9._+-]+\\.jar");
+
+    /**
+     * The tester list as salted hashes ({@code allow_hashed}): each entry is SHA-256 over UTF-8 of
+     * {@code "notevocal-dev-tester/v1\n" + salt + "\n" + uuid} (uuid lowercase with dashes), so a manifest names nobody. The loader hashes
+     * the logged-in player's own UUID here; nothing is sent anywhere.
+     */
+    public record Hashed(String salt, List<String> sha256) {
+        static final String CONTEXT = "notevocal-dev-tester/v1\n";
+
+        public static String hash(String salt, String uuid) {
+            return Release.sha256((CONTEXT + salt + "\n" + canonical(uuid)).getBytes(StandardCharsets.UTF_8));
+        }
+
+        /** Lowercase with dashes; a 32-digit form gets its dashes. */
+        static String canonical(String uuid) {
+            String u = uuid.toLowerCase(Locale.ROOT);
+            return u.length() == 32 && !u.contains("-") ? u.substring(0, 8) + "-" + u.substring(8, 12) + "-" + u.substring(12, 16) + "-" + u.substring(16, 20) + "-" + u.substring(20) : u;
+        }
+
+        boolean contains(String uuid) {
+            return sha256.contains(hash(salt, uuid));
+        }
+    }
+
+    /** How many testers the manifest lists, whichever form it uses. */
+    public int testers() {
+        return allowHashed != null ? allowHashed.sha256().size() : allow.size();
+    }
 
     /** The module the manifest points at; {@code url} is a plain file name next to the manifest. */
     public record Module(String version, String url, String sha256, long size, boolean requiresRestart, Source source) {
@@ -53,11 +81,20 @@ public record Manifest(int seq, long issuedMs, long expiresMs, String loaderMin,
             JsonObject mod = m.getAsJsonObject("module");
             Module module = new Module(mod.get("version").getAsString(), mod.get("url").getAsString(), mod.get("sha256").getAsString(),
                 integer(mod.get("size")), mod.has("requiresRestart") && mod.get("requiresRestart").getAsBoolean(), source(mod));
+            if (m.has("allow") == m.has("allow_hashed")) throw fail("a manifest has exactly one of allow and allow_hashed");
+            Hashed hashed = null;
+            if (m.has("allow_hashed")) {
+                JsonObject h = m.getAsJsonObject("allow_hashed");
+                String salt = h.get("salt").getAsString();
+                List<String> sums = strings(h.getAsJsonArray("sha256"));
+                if (!SALT.matcher(salt).matches() || !sums.stream().allMatch(x -> HEX64.matcher(x).matches())) throw fail("bad allow_hashed");
+                hashed = new Hashed(salt, sums);
+            }
             List<Integer> revoked = new ArrayList<>();
             for (JsonElement e : m.getAsJsonArray("revoked")) revoked.add((int) integer(e));
             return new Manifest((int) integer(m.get("seq")), iso(m.get("issued")), iso(m.get("expires")),
                 m.has("loader") && m.getAsJsonObject("loader").has("min") ? m.getAsJsonObject("loader").get("min").getAsString() : "",
-                strings(m.getAsJsonArray("mc")), module, strings(m.getAsJsonArray("allow")), List.copyOf(revoked),
+                strings(m.getAsJsonArray("mc")), module, m.has("allow") ? strings(m.getAsJsonArray("allow")) : List.of(), hashed, List.copyOf(revoked),
                 m.has("notes") ? strings(m.getAsJsonArray("notes")) : List.of());
         } catch (Refusal r) {
             throw r;
@@ -76,7 +113,8 @@ public record Manifest(int seq, long issuedMs, long expiresMs, String loaderMin,
         if (revoked.contains(seq)) throw fail("seq " + seq + " is revoked");
         if (!mc.contains(c.mc())) throw fail("Minecraft " + c.mc() + " is not supported by this release");
         if (!loaderMin.isEmpty() && compare(c.loaderVersion(), loaderMin) < 0) throw fail("loader " + c.loaderVersion() + " is older than " + loaderMin);
-        if (c.playerUuid() == null || allow.stream().noneMatch(a -> a.equalsIgnoreCase(c.playerUuid()))) throw fail("this account is not on the tester list");
+        if (c.playerUuid() == null || !(allowHashed != null ? allowHashed.contains(c.playerUuid()) : allow.stream().anyMatch(a -> a.equalsIgnoreCase(c.playerUuid()))))
+            throw fail("this account is not on the tester list");
         if (!URL.matcher(module.url()).matches()) throw fail("module url must be a plain file name");
         if (!HEX64.matcher(module.sha256()).matches() || module.size() <= 0) throw fail("bad module entry");
     }

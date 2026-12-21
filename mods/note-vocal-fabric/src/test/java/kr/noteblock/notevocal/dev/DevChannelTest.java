@@ -258,6 +258,73 @@ class DevChannelTest {
     }
 
     @Test
+    void aHashedTesterListAdmitsTheListedPlayerAndNobodyElse() throws Exception {
+        channel.setConsent(true);
+        channel.stopPolling();
+        TestRelease.Spec s = spec(1, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "ok"));
+        s.form = TestRelease.Allow.HASHED;
+        s.allow = List.of(TestRelease.PLAYER, "99999999-8888-4777-8666-555555555555");
+        publish(s);
+        String manifestText = new String(keys.release(s).manifest(), StandardCharsets.UTF_8);
+        assertFalse(manifestText.contains(TestRelease.PLAYER), "the manifest must not name a tester");
+        assertTrue(manifestText.contains("allow_hashed") && !manifestText.contains("\"allow\""));
+        player = "11111111-2222-4333-8444-555555555555".toUpperCase(java.util.Locale.ROOT);
+        channel.poll();
+        channel.tick();
+        assertEquals("0.5.0-dev.1", runner.running().slot().version);
+        assertEquals(2, Manifest.parse(keys.release(s).manifest()).testers());
+    }
+
+    @Test
+    void aHashedListThatDoesNotMatchItsStatedSaltAdmitsNobody() throws Exception {
+        channel.setConsent(true);
+        channel.stopPolling();
+        TestRelease.Spec s = spec(1, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "ok"));
+        s.form = TestRelease.Allow.HASHED;
+        s.hashSalt = "ffeeddccbbaa99887766554433221100";
+        publish(s);
+        Refusal r = assertThrows(Refusal.class, channel::poll);
+        assertEquals(Refusal.Stage.MANIFEST, r.stage());
+        assertTrue(r.getMessage().contains("tester list"), r.getMessage());
+        assertNull(runner.running());
+    }
+
+    @Test
+    void aHashedListOfAnotherPlayerOrWithBadShapesIsRefused() throws Exception {
+        channel.setConsent(true);
+        channel.stopPolling();
+        TestRelease.Spec s = spec(1, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "ok"));
+        s.form = TestRelease.Allow.HASHED;
+        s.allow = List.of("99999999-8888-4777-8666-555555555555");
+        publish(s);
+        assertTrue(assertThrows(Refusal.class, channel::poll).getMessage().contains("tester list"));
+        for (String badSalt : new String[] {"short", "00112233445566778899AABBCCDDEEFF"}) {
+            TestRelease.Spec t = spec(1, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "ok"));
+            t.form = TestRelease.Allow.HASHED;
+            t.salt = badSalt;
+            publish(t);
+            Refusal r = assertThrows(Refusal.class, channel::poll);
+            assertEquals(Refusal.Stage.MANIFEST, r.stage());
+            assertTrue(r.getMessage().contains("allow_hashed"), r.getMessage());
+        }
+    }
+
+    @Test
+    void aManifestWithBothFormsOrNeitherIsRefused() throws Exception {
+        channel.setConsent(true);
+        channel.stopPolling();
+        for (TestRelease.Allow form : new TestRelease.Allow[] {TestRelease.Allow.BOTH, TestRelease.Allow.NEITHER}) {
+            TestRelease.Spec s = spec(1, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "ok"));
+            s.form = form;
+            publish(s);
+            Refusal r = assertThrows(Refusal.class, channel::poll);
+            assertEquals(Refusal.Stage.MANIFEST, r.stage());
+            assertTrue(r.getMessage().contains("exactly one of allow and allow_hashed"), r.getMessage());
+        }
+        assertNull(runner.running());
+    }
+
+    @Test
     void aRevokingManifestMovesAwayFromTheRevokedModule() throws Exception {
         byte[] v1 = TestModules.module("0.5.0-dev.1", "ok"), v2 = TestModules.module("0.5.0-dev.2", "ok");
         install(1, "0.5.0-dev.1", v1);

@@ -177,7 +177,11 @@ const ReleaseVerify = (() => {
   }
 
   // ---------------------------------------------------------------- release rules and module
-  function checkManifest(raw, now, o) {
+  const canonicalUuid = u => { const x = u.trim().toLowerCase(); return /^[0-9a-f]{32}$/.test(x) ? `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}` : x; };
+  /** SHA-256 over UTF-8 of "notevocal-dev-tester/v1\n" + salt + "\n" + uuid (lowercase, dashes): the entry of allow_hashed. */
+  const testerHash = async (salt, uuid) => hex(await sha256(enc.encode(`notevocal-dev-tester/v1\n${salt}\n${canonicalUuid(uuid)}`)));
+  const testerCount = m => m.allow_hashed ? m.allow_hashed.sha256.length : m.allow.length;
+  async function checkManifest(raw, now, o) {
     const m = parseJson(raw);
     if (m === null || typeof m !== 'object' || Array.isArray(m) || m.schema !== 1 || m.channel !== CHANNEL) throw new Refused('wrong manifest schema or channel');
     const seq = m.seq;
@@ -192,8 +196,17 @@ const ReleaseVerify = (() => {
     if (o.mc && !(Array.isArray(m.mc) && m.mc.includes(o.mc))) throw new Refused(`Minecraft ${o.mc} is not supported by this release`);
     const lo = m.loader && m.loader.min;
     if (o.loader && lo && vless(o.loader, lo)) throw new Refused(`loader ${o.loader} is older than ${lo}`);
-    if (!Array.isArray(m.allow)) throw new Refused('bad allow list');
-    if (o.uuid && !m.allow.some(a => String(a).toLowerCase() === o.uuid.toLowerCase())) throw new Refused('this account is not on the tester list');
+    if (('allow' in m) === ('allow_hashed' in m)) throw new Refused('a manifest has exactly one of allow and allow_hashed');
+    let listed;
+    if ('allow' in m) {
+      if (!Array.isArray(m.allow)) throw new Refused('bad allow list');
+      listed = u => m.allow.some(a => String(a).toLowerCase() === u.toLowerCase());
+    } else {
+      const h = m.allow_hashed;
+      if (!(h && typeof h === 'object' && typeof h.salt === 'string' && /^[0-9a-f]{32}$/.test(h.salt) && Array.isArray(h.sha256) && h.sha256.every(x => typeof x === 'string' && RE_HEX64.test(x)))) throw new Refused('bad allow_hashed');
+      listed = async u => h.sha256.includes(await testerHash(h.salt, u));
+    }
+    if (o.uuid && !(await listed(o.uuid))) throw new Refused('this account is not on the tester list');
     const mod = m.module;
     if (!(mod && typeof mod === 'object' && typeof mod.version === 'string' && typeof mod.url === 'string' && typeof mod.sha256 === 'string' && RE_HEX64.test(mod.sha256) && isInt(mod.size) && mod.size > 0)) throw new Refused('bad module entry');
     if (!/^[A-Za-z0-9._+-]+\.jar$/.test(mod.url)) throw new Refused('module url must be a plain file name');
@@ -243,20 +256,20 @@ const ReleaseVerify = (() => {
     };
     await run('signature', () => checkSignature(sigText, manifestRaw, pins));
     let manifest = null;
+    try { manifest = parseJson(manifestRaw); } catch (_) { manifest = null; }
     try {
-      manifest = parseJson(manifestRaw);
       const mod = manifest.module;
       info = {seq: manifest.seq, issued: manifest.issued, expires: manifest.expires, version: mod.version, sha256: mod.sha256, size: mod.size,
-        testers: manifest.allow.length, loaderMin: manifest.loader && manifest.loader.min, mc: manifest.mc, source: sourceOf(manifest), revoked: manifest.revoked, notes: manifest.notes};
-    } catch (_) { manifest = null; }
+        testers: testerCount(manifest), loaderMin: manifest.loader && manifest.loader.min, mc: manifest.mc, source: sourceOf(manifest), revoked: manifest.revoked, notes: manifest.notes};
+    } catch (_) { info = {}; }
     await run('proof', async () => {
       if (!manifest) throw new Refused('manifest unreadable');
       return checkProof(proofRaw, manifestRaw, manifest, pins, now);
     });
     let checked = null;
     await run('manifest', async () => {
-      checked = checkManifest(manifestRaw, now, o);
-      return `seq ${checked.seq}, valid until ${checked.expires}, ${checked.allow.length} testers`;
+      checked = await checkManifest(manifestRaw, now, o);
+      return `seq ${checked.seq}, valid until ${checked.expires}, ${testerCount(checked)} testers`;
     });
     await run('module', () => checkModule(checked, o.jar), checked && o.jar ? null : (o.jar ? 'manifest refused' : 'no jar given'));
     await run('keys', () => checkKeys(pins, o.registry, o.dnsPin), o.registry ? null : (o.onlineFailed ? 'could not read the public keys (offline or blocked); checked against the keys pinned in this page only' : 'not requested'));
@@ -283,7 +296,7 @@ const ReleaseVerify = (() => {
     return {registry, dnsPin};
   }
 
-  return {verify, checkSignature, checkProof, checkManifest, checkModule, checkKeys, sourceOf, fetchBytes, onlineKeys, Refused, PINS};
+  return {verify, testerHash, checkSignature, checkProof, checkManifest, checkModule, checkKeys, sourceOf, fetchBytes, onlineKeys, Refused, PINS};
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = ReleaseVerify;

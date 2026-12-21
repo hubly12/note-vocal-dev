@@ -44,6 +44,7 @@ FUTURE_MS = 120_000
 CTX_RECORD, CTX_CKPT, CTX_COSIG = (b"mcvps-audit/1/record", b"mcvps-audit/1/checkpoint", b"mcvps-audit/1/cosig")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
+SALT = re.compile(r"^[0-9a-f]{32}$")
 SOURCE_REPO = re.compile(r"^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 
 
@@ -357,10 +358,20 @@ def check_manifest(raw, now, uuid=None, mc=None, loader=None, last_seq=None):
     lo = (m.get("loader") or {}).get("min")
     if loader is not None and lo and vkey(loader) < vkey(lo):
         raise Refused("loader %s is older than %s" % (loader, lo))
-    allow = m.get("allow")
-    if not isinstance(allow, list):
-        raise Refused("bad allow list")
-    if uuid is not None and uuid.lower() not in {str(a).lower() for a in allow}:
+    if ("allow" in m) == ("allow_hashed" in m):
+        raise Refused("a manifest has exactly one of allow and allow_hashed")
+    if "allow" in m:
+        allow = m["allow"]
+        if not isinstance(allow, list):
+            raise Refused("bad allow list")
+        listed = lambda u: u.lower() in {str(a).lower() for a in allow}  # noqa: E731
+    else:
+        h = m["allow_hashed"]
+        if not (isinstance(h, dict) and isinstance(h.get("salt"), str) and SALT.match(h["salt"]) and isinstance(h.get("sha256"), list)
+                and all(isinstance(x, str) and HEX64.match(x) for x in h["sha256"])):
+            raise Refused("bad allow_hashed")
+        listed = lambda u: tester_hash(h["salt"], u) in h["sha256"]  # noqa: E731
+    if uuid is not None and not listed(uuid):
         raise Refused("this account is not on the tester list")
     mod = m.get("module")
     if not (isinstance(mod, dict) and isinstance(mod.get("version"), str) and isinstance(mod.get("url"), str)
@@ -369,6 +380,20 @@ def check_manifest(raw, now, uuid=None, mc=None, loader=None, last_seq=None):
     if not re.fullmatch(r"[A-Za-z0-9._+-]+\.jar", mod["url"]):
         raise Refused("module url must be a plain file name")
     return m
+
+
+def canonical_uuid(u):
+    u = u.strip().lower()
+    return "%s-%s-%s-%s-%s" % (u[:8], u[8:12], u[12:16], u[16:20], u[20:]) if re.fullmatch(r"[0-9a-f]{32}", u) else u
+
+
+def tester_hash(salt, uuid):
+    """SHA-256 over UTF-8 of 'notevocal-dev-tester/v1\n' + salt + '\n' + uuid (lowercase, dashes)."""
+    return hashlib.sha256(("notevocal-dev-tester/v1\n" + salt + "\n" + canonical_uuid(uuid)).encode("utf-8")).hexdigest()
+
+
+def tester_count(m):
+    return len(m["allow_hashed"]["sha256"]) if "allow_hashed" in m else len(m["allow"])
 
 
 def source_of(manifest):
@@ -455,7 +480,7 @@ def verify(manifest_raw, sig_text, proof_raw, pins, *, now, jar=None, local_jar=
         manifest = parse_json(manifest_raw)
         m = manifest["module"]
         info = {"seq": manifest["seq"], "issued": manifest["issued"], "expires": manifest["expires"], "version": m["version"],
-                "sha256": m["sha256"], "size": m["size"], "testers": len(manifest["allow"]), "loader_min": (manifest.get("loader") or {}).get("min"),
+                "sha256": m["sha256"], "size": m["size"], "testers": tester_count(manifest), "loader_min": (manifest.get("loader") or {}).get("min"),
                 "mc": manifest.get("mc"), "source": source_of(manifest), "revoked": manifest.get("revoked"), "notes": manifest.get("notes")}
     except (ValueError, KeyError, TypeError, AttributeError):
         pass
@@ -469,7 +494,7 @@ def verify(manifest_raw, sig_text, proof_raw, pins, *, now, jar=None, local_jar=
     def rules():
         nonlocal checked
         checked = check_manifest(manifest_raw, now, uuid, mc, loader, last_seq)
-        return "seq %d, valid until %s, %d testers" % (checked["seq"], checked["expires"], len(checked["allow"]))
+        return "seq %d, valid until %s, %d testers" % (checked["seq"], checked["expires"], tester_count(checked))
     run("manifest", rules)
     run("module", lambda: check_module(checked, jar), skip=None if checked and jar is not None else ("no jar given" if jar is None else "manifest refused"))
     run("keys", lambda: check_keys(pins, keys_check[0], keys_check[1]), skip=None if keys_check else "not requested (--online)")

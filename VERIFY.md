@@ -97,11 +97,23 @@ PY
 ## 3. 릴리스 규칙
 
 ```sh
-jq '{seq, issued, expires, revoked, mc, loader, allow: (.allow|length), module}' manifest.json
+jq '{seq, issued, expires, revoked, mc, loader, testers: (.allow_hashed.sha256|length), module}' manifest.json
 date -u +%FT%TZ        # expires보다 앞이어야 하고, expires - issued <= 30일, seq가 revoked에 없어야 해요
+jq -r '(has("allow") and has("allow_hashed")) or ((has("allow")|not) and (has("allow_hashed")|not))' manifest.json   # false여야 해요: 둘 중 정확히 하나
 ```
 
-내 계정이 테스터 목록에 있는지: `jq -r '.allow[]' manifest.json | grep -i <내 UUID>`.
+**테스터 목록은 UUID가 아니라 솔트 해시예요** (로더 0.2.2부터): `allow_hashed = {"salt": "<소문자 16진수 32자>", "sha256": [정렬된 소문자 16진수 64자, ...]}`.
+항목은 `SHA-256( UTF-8("notevocal-dev-tester/v1\n" + salt + "\n" + uuid) )`이고 uuid는 소문자와 대시 형식이에요. manifest마다 새 솔트를 쓰고 목록은 정렬돼 있어서,
+manifest만 봐서는 누가 테스터인지, 릴리스 사이에 누가 늘고 줄었는지 알 수 없어요. 내 계정이 목록에 있는지는 내 컴퓨터에서 이렇게 확인해요 (UUID는 어디로도 가지 않아요):
+
+```sh
+UUID=00000000-0000-4000-8000-000000000000     # 내 UUID (소문자, 대시)
+SALT=$(jq -r .allow_hashed.salt manifest.json)
+H=$(printf 'notevocal-dev-tester/v1\n%s\n%s' "$SALT" "$UUID" | sha256sum | cut -d' ' -f1)
+jq -r '.allow_hashed.sha256[]' manifest.json | grep -qx "$H" && echo "목록에 있어요" || echo "목록에 없어요"
+```
+
+(옛 형식 `allow`는 UUID 목록이에요. 로더 0.2.2는 옛 형식도 읽지만 새 릴리스는 쓰지 않아요. `allow`와 `allow_hashed`가 둘 다 있거나 둘 다 없는 manifest는 거부돼요.)
 
 ## 4. 모듈 파일
 

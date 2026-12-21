@@ -90,6 +90,11 @@ final class TestRelease {
         long issuedMs = 1_797_000_000_000L;
         int validDays = 30;
         List<String> allow = List.of(PLAYER);
+        /** How the tester list is written: PLAIN (allow, the 0.2.1 form), HASHED (allow_hashed), BOTH or NEITHER (both refused). */
+        Allow form = Allow.PLAIN;
+        String salt = "00112233445566778899aabbccddeeff";
+        /** HASHED: hash the list with this other salt than the one the manifest states (so nobody matches). */
+        String hashSalt;
         List<Integer> revoked = List.of();
         List<String> mc = List.of("26.3", "26.4");
         String loaderMin = "0.1.0";
@@ -102,6 +107,17 @@ final class TestRelease {
         String source;
         boolean unknownFields;
         KeyPair signWith;
+    }
+
+    enum Allow { PLAIN, HASHED, BOTH, NEITHER }
+
+    static JsonObject hashedList(List<String> uuids, String statedSalt, String hashSalt) {
+        JsonObject h = new JsonObject();
+        h.addProperty("salt", statedSalt);
+        JsonArray sums = new JsonArray();
+        uuids.stream().map(u -> Manifest.Hashed.hash(hashSalt == null ? statedSalt : hashSalt, u)).sorted().forEach(sums::add);
+        h.add("sha256", sums);
+        return h;
     }
 
     static final String PLAYER = "11111111-2222-4333-8444-555555555555";
@@ -132,7 +148,8 @@ final class TestRelease {
             m.add("futureObject", extra);
         }
         m.add("module", mod);
-        m.add("allow", array(s.allow));
+        if (s.form == Allow.PLAIN || s.form == Allow.BOTH) m.add("allow", array(s.allow));
+        if (s.form == Allow.HASHED || s.form == Allow.BOTH) m.add("allow_hashed", hashedList(s.allow, s.salt, s.hashSalt));
         JsonArray rev = new JsonArray();
         s.revoked.forEach(rev::add);
         m.add("revoked", rev);
