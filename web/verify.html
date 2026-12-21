@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NoteVocal 개발 채널 릴리스 확인 · 노트블록</title>
+<meta name="description" content="NoteVocal 개발 채널 릴리스가 소유자의 YubiKey로 서명됐는지, 공개 감사 기록에 남았는지, 모듈 파일이 서명된 값과 같은지 이 브라우저 안에서 확인해요.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css">
+<link rel="stylesheet" href="/site.css">
+<!-- Public page (docs/devchannel.md). Everything runs in verify-release.js (same folder) on top of the audit page's /verify.js
+     primitives; the release files are fetched from this folder and checked in this page, nothing is uploaded. -->
+<style>
+  .page { max-width: 980px; }
+  .field { display: grid; gap: 4px; }
+  .field input[type="text"], .field input[type="file"] { width: 100%; max-width: 640px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .hint { margin: 0; color: var(--soft); font-size: 12.5px; }
+  label.check { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
+  .verdict { padding: 12px 14px; border: 2px solid var(--soft); display: grid; gap: 4px; }
+  .verdict strong { font-size: 18px; font-weight: 400; }
+  .verdict.ok { border-color: var(--green); } .verdict.ok strong { color: var(--green); }
+  .verdict.bad { border-color: var(--red); } .verdict.bad strong { color: var(--red); }
+  code, .mono { font: 12.5px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; word-break: break-all; }
+  ol.steps { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+  ol.steps > li { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 4px 10px; padding: 8px 10px; background: var(--raised); border: 1px solid var(--line); }
+  ol.steps .tag { justify-self: start; align-self: start; text-align: center; min-width: 48px; }
+  .tag.fail { color: var(--red); } .tag.pass { color: var(--green); } .tag.warn { color: var(--yellow); }
+  ol.steps p { margin: 0; overflow-wrap: anywhere; }
+  ul.info { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+  ul.info li { overflow-wrap: anywhere; }
+  .help { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--soft); }
+  .help b { color: var(--ink); font-weight: 400; }
+</style>
+</head>
+<body>
+<header class="top">
+  <strong>노트블록</strong>
+  <nav><a href="/">홈</a><a href="/updates">업데이트</a><a href="/verify">감사 기록 확인</a></nav>
+</header>
+<main class="page">
+  <div>
+    <h1>NoteVocal 개발 채널 릴리스 확인</h1>
+    <p class="sub">지금 이 채널에 올라 있는 릴리스를 게임과 같은 순서로 확인해요: 소유자의 YubiKey 서명, 공개 감사 기록에 남은 증명, 모듈 파일의 SHA-256.
+      파일은 같은 폴더에서 받아 이 브라우저 안에서만 확인하고, 어디에도 올리지 않아요.</p>
+  </div>
+
+  <form class="box" id="release-form" novalidate>
+    <div class="field">
+      <label for="uuid">내 마인크래프트 UUID (선택)</label>
+      <input type="text" id="uuid" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="36" placeholder="예: 00000000-0000-4000-8000-000000000000">
+      <p class="hint">넣으면 내 계정이 테스터 목록에 있는지도 확인해요. 목록 자체는 서명된 manifest.json에 들어 있어요.</p>
+    </div>
+    <div class="field">
+      <label for="local">내가 소스에서 빌드한 모듈 jar (선택)</label>
+      <input type="file" id="local" accept=".jar,application/java-archive">
+      <p class="hint" id="picked">고른 파일이 없어요. 고르면 릴리스의 SHA-256과 바이트 단위로 같은지 비교해요.</p>
+    </div>
+    <label class="check"><input type="checkbox" id="online" checked> 온라인 교차 확인 (이 페이지에 고정된 감사 키가 DNS TXT가 가리키는 공개 키 목록과 같은지)</label>
+    <div class="row">
+      <button type="submit" class="go" id="run">다시 확인하기</button>
+      <span class="sub" id="state" role="status" aria-live="polite"></span>
+    </div>
+  </form>
+
+  <section class="box" id="result" hidden aria-labelledby="result-title">
+    <div class="head"><h2 id="result-title" tabindex="-1">결과</h2></div>
+    <div id="verdict"></div>
+    <ol class="steps" id="steps"></ol>
+    <div class="head"><h2>릴리스 정보</h2></div>
+    <ul class="info" id="info"></ul>
+  </section>
+
+  <section class="box" aria-labelledby="help-title">
+    <h2 id="help-title">판정 읽는 법</h2>
+    <ul class="help">
+      <li><b>서명</b>: <code>manifest.json.sig</code>가 소유자 YubiKey 키(이 페이지에 고정)로 만든 SSHSIG인지, 키를 만질 때(터치)와 PIN 확인이 서명에 들어 있는지 봐요.</li>
+      <li><b>포함 증명</b>: manifest의 SHA-256이 서명된 감사 기록 <code>devrelease</code>에 들어 있고, 수집기가 서명한 체크포인트와 rpi1 증인이 서명한 확인이 그 기록을 덮는지 봐요. 서명하고 몰래 숨길 수 없게 하는 단계예요.</li>
+      <li><b>릴리스 규칙</b>: 유효기간(최대 30일), 만료, 철회 목록, 모듈 항목 모양이에요. 게임은 여기에 순번과 마인크래프트·로더 버전, 내 계정 허용 여부를 더해 확인해요.</li>
+      <li><b>모듈 파일</b>: 받은 jar의 크기와 SHA-256이 서명된 manifest와 같은지 봐요.</li>
+      <li>같은 확인을 명령줄에서도 할 수 있어요: 공개 저장소 <a href="https://github.com/hubly12/note-vocal-dev">hubly12/note-vocal-dev</a>의 <code>verify_release.py</code>와 <code>VERIFY.md</code> (OpenSSL·ssh-keygen 수동 확인 포함).</li>
+    </ul>
+  </section>
+</main>
+<script src="/site.js"></script>
+<script src="/verify.js"></script>
+<script src="verify-release.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+// node tools/devchannel/test-verify-release.cjs <cases.json>
+// Runs test vectors through the browser verifier (verify-release.js) and prints one JSON object
+// {caseName: kind}; test_devchannel.py compares it with the Python verifiers' verdicts.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+// mc-vps keeps the browser verifier under sites/note-archive/web, the public repo under web/
+const here = path.resolve(__dirname, '..', '..');
+const web = [path.join(here, 'sites', 'note-archive', 'web'), path.join(here, 'web')].find(d => fs.existsSync(path.join(d, 'verify.js')));
+const rv = [path.join(web, 'dev', 'notevocal', 'verify-release.js'), path.join(web, 'verify-release.js')].find(f => fs.existsSync(f));
+globalThis.AuditVerify = require(path.join(web, 'verify.js'));
+const RV = require(rv);
+const vectors = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+(async () => {
+  const out = {};
+  const mode = process.argv[3];
+  if (mode === 'js') AuditVerify.useEd25519('js');
+  for (const c of vectors.cases) {
+    const rep = await RV.verify(Buffer.from(c.manifest, 'utf8'), c.sig, Buffer.from(c.proof, 'utf8'), {
+      pins: vectors.pins, now: c.now, jar: new Uint8Array(Buffer.from(c.jar_b64, 'base64')), uuid: c.player_uuid, mc: c.mc, loader: c.loader_version, lastSeq: c.last_seq});
+    out[c.name] = rep.kind;
+  }
+  process.stdout.write(JSON.stringify(out));
+})().catch(e => { console.error(e); process.exit(1); });

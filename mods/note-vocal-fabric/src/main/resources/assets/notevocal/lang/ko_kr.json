@@ -1,0 +1,8 @@
+{
+  "key.category.notevocal.main": "노래 블록",
+  "key.notevocal.menu": "노래 블록 열기",
+  "key.notevocal.skip": "가사 한 글자 건너뛰기",
+  "key.notevocal.back": "가사 한 글자 되돌리기",
+  "key.notevocal.merge": "가사 다음 글자를 이 블록에 합치기",
+  "key.notevocal.hold": "가사 앞 글자를 다음 블록에 늘이기"
+}

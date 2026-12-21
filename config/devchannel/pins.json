@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "_": "Public data only. signers = keys allowed to sign manifests (YubiKey sk keys; `publish.py pin-signer`); audit = keys the loader checks the transparency proof with. collector and witness are the live keys of config/audit-keys.json (serial 2).",
+  "signers": [
+    {
+      "id": "primary",
+      "type": "sk-ssh-ed25519@openssh.com",
+      "key": "AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIAZ9faye5wOA/ul6+ior8eEZ9S2cwjswtl5u32wVmxoFAAAAEXNzaDpub3Rldm9jYWwtZGV2",
+      "application": "ssh:notevocal-dev",
+      "uv": true
+    }
+  ],
+  "audit": {
+    "stream": "devrelease",
+    "streamKey": {
+      "key_id": "devrelease:002fe5a08652f04f",
+      "pub": "YD3+vyFVQW8yHPsCbQJWqoqG7T2KMGUOlqiarPdX400="
+    },
+    "collector": [
+      {
+        "key_id": "collector:fe221e03b5775738",
+        "pub": "d0KrCw2hWYzw3qIwn1P8jaVh+xmkQFx6ycVjrlyJ9Oc="
+      }
+    ],
+    "witness": [
+      {
+        "key_id": "witness-rpi1:fcb42c09069d4ffd",
+        "pub": "gKp8bz87ZVIEAArxJZRBaZuWhN2OK+Cz69t/akzEJks="
+      }
+    ]
+  }
+}

@@ -1,0 +1,316 @@
+plugins { id 'net.fabricmc.fabric-loom' version '1.19.7' }
+// One release jar for Minecraft 26.3 and 26.4, compiled against 26.4 like note-camera-fabric. -Pmc=26.3 only points the
+// development runs (runVocalCheck, ...) and the compile check at 26.3.
+def mc = project.findProperty('mc') ?: '26.4'
+def fabricApiVersions = ['26.4': '0.169.4+26.4', '26.3': '0.165.0+26.3']
+if (!fabricApiVersions.containsKey(mc)) throw new GradleException("Unsupported -Pmc=${mc}; use one of ${fabricApiVersions.keySet()}")
+version = '0.4.0'
+group = 'kr.noteblock'
+base { archivesName = 'note-vocal-fabric' }
+// build/libs/note-vocal-fabric-<version>-mc<mc>.jar: compiled against that Minecraft; every jar also runs on the other version (checked by the dev runs on both).
+tasks.named('jar') { archiveClassifier = "mc${mc}" }
+
+// The native engine (native/, built with cargo) goes into the jar as natives/windows-x86_64/note_vocal.dll.
+// -PnativeDll=<path> overrides; without a DLL the jar is built without one and the mod stays inert (with its notice).
+def nativeDll = file(project.findProperty('nativeDll') ?: '../../natives/windows-x86_64/note_vocal.dll')
+def nativesDir = file(project.findProperty('nativesDir') ?: '../../natives')
+def nativeLibs = ['linux-x86_64': 'libnote_vocal.so', 'macos-aarch64': 'libnote_vocal.dylib', 'macos-x86_64': 'libnote_vocal.dylib']
+
+repositories {
+    maven { url = 'https://maven.terraformersmc.com/releases/'; content { includeGroup 'com.terraformersmc' } }
+}
+
+dependencies {
+    compileOnly 'com.terraformersmc:modmenu:22.0.0-rc.1'
+    minecraft "com.mojang:minecraft:${mc}"
+    implementation 'net.fabricmc:fabric-loader:0.20.1'
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersions[mc]}"
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// ---- Two build flavours of the same sources (docs/note-vocal.md, "개발 채널").
+// release: `jar`, one jar, the feature code (core, client) linked statically through kr.noteblock.notevocal.api.
+// dev:     `devLoaderJar` (platform, natives, mixins, the updater; changes rarely) and `moduleJar` (core + client; hot-reloaded).
+// devTest: `devTestLoaderJar` is the dev loader with a test-only Origin class (origin, keys, events from system properties) for the end-to-end test.
+sourceSets {
+    dev {
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+        java.srcDir 'src/dev/java'
+    }
+    devTest {
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+        java {
+            srcDirs = ['src/dev/java', 'src/devtest/java']
+            // the production Origin of src/dev is replaced by the test one
+            exclude { it.file.absolutePath.replace('\\', '/').contains('/src/dev/java/') && it.name == 'Origin.java' }
+        }
+        resources.srcDir 'src/dev/resources'
+    }
+}
+// devRun: an empty source set that only carries the game's libraries, so the dev client run (runVocalDev) loads the loader and the module the
+// way a player's game does: from jars (-Pdevmods), not from this project's classes.
+sourceSets {
+    devRun {
+        compileClasspath += sourceSets.main.compileClasspath
+        runtimeClasspath = output + configurations.runtimeClasspath
+    }
+}
+dependencies {
+    testImplementation sourceSets.dev.output
+}
+def devLoaderVersion = project.findProperty('devLoaderVersion') ?: '0.2.1'
+def moduleVersion = project.findProperty('moduleVersion') ?: '0.6.0-dev.2'
+
+test {
+    useJUnitPlatform()
+    dependsOn 'moduleJar'
+    // the dev channel's shared test vectors (tools/devchannel) and the real module jar the capability scan must accept
+    systemProperty 'notevocal.vectors', rootProject.file('../../tools/devchannel/test-vectors/devchannel.json').absolutePath
+    systemProperty 'notevocal.module.jar', file("build/libs/notevocal-module-${moduleVersion}.jar").absolutePath
+    // The engine test loads the real DLL when there is one (see EngineTest).
+    systemProperty 'notevocal.dll', nativeDll.absolutePath
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    testLogging { events 'passed', 'failed', 'skipped'; exceptionFormat 'full' }
+}
+
+loom {
+    runs {
+        // The dev loader end-to-end run (tools/e2e-dev.py): the jars named by -Pdevmods (the test loader) are the only NoteVocal in the game.
+        vocalDev {
+            client()
+            name = 'NoteVocal dev loader'
+            source(sourceSets.devRun)
+            runDir = project.findProperty('vrun') ?: 'run/dev'
+            if (project.hasProperty('server')) programArgs '--quickPlayMultiplayer', project.property('server')
+            programArgs '--username', project.findProperty('user') ?: 'VocalTester'
+            if (project.hasProperty('vuuid')) programArgs '--uuid', project.property('vuuid')
+            property 'fabric.addMods', project.findProperty('devmods') ?: ''
+            ['origin', 'pins', 'events', 'poll', 'consent', 'state'].each { k ->
+                if (project.hasProperty('devtest.' + k)) property 'notevocal.devtest.' + k, project.property('devtest.' + k)
+            }
+            property 'notevocal.dll', project.findProperty('dll') ?: nativeDll.absolutePath
+            if (project.hasProperty('wav')) property 'notevocal.wav', project.property('wav')
+            property 'notevocal.fixedMaster', '1'
+            vmArg '--enable-native-access=ALL-UNNAMED'
+            vmArg '-Xmx2304M'
+        }
+        // Development self-check (VocalCheck): -Pvcheck=screens|engine|e2e, output in -Pvout=<dir>. Muted, no audio device.
+        vocalCheck {
+            client()
+            name = 'NoteVocal check'
+            runDir = project.findProperty('vrun') ?: 'run/check'
+            if (project.hasProperty('server')) programArgs '--quickPlayMultiplayer', project.property('server')
+            programArgs '--username', project.findProperty('user') ?: 'VocalTester'
+            property 'notevocal.check', project.findProperty('vcheck') ?: 'screens'
+            // -PextraMods=<jar;jar>: more mods in the dev client (for example NoteCamera's)
+            if (project.hasProperty('extraMods')) property 'fabric.addMods', project.property('extraMods')
+            property 'notevocal.check.out', project.findProperty('vout') ?: file('run/check-out').absolutePath
+            if (project.hasProperty('vargs')) property 'notevocal.check.args', project.property('vargs')
+            property 'notevocal.dll', project.findProperty('dll') ?: nativeDll.absolutePath
+            if (project.hasProperty('wav')) property 'notevocal.wav', project.property('wav')
+            property 'notevocal.fixedMaster', '1'
+            vmArg '--enable-native-access=ALL-UNNAMED'
+            vmArg '-Xmx2304M'
+        }
+    }
+}
+
+java { toolchain.languageVersion = JavaLanguageVersion.of(25) }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 25 }
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') { expand version: project.version }
+    if (nativeDll.isFile()) {
+        inputs.file nativeDll
+        from(nativeDll) { into 'natives/windows-x86_64' }
+    }
+    // Other platforms: <nativesDir>/<os>-<arch>/<library file>, packed when present.
+    nativeLibs.each { dir, name ->
+        def f = new File(nativesDir, "${dir}/${name}")
+        if (f.isFile()) {
+            inputs.file f
+            from(f) { into "natives/${dir}" }
+        }
+    }
+}
+
+// Every jar: no development self-checks (Check*), debug attributes trimmed, repacked in a fixed order (reproducible bytes).
+tasks.withType(JavaCompile).configureEach { if (name == 'compileJava') { options.debug = false; options.compilerArgs << '-g:source,lines' } }
+def repack = { File file ->
+    def entries = new java.util.TreeMap<String, byte[]>()
+    new java.util.zip.ZipFile(file).withCloseable { zip ->
+        zip.entries().each { e ->
+            if (e.directory) return
+            def bytes = zip.getInputStream(e).bytes
+            if (e.name.endsWith('.json')) bytes = groovy.json.JsonOutput.toJson(new groovy.json.JsonSlurper().parse(bytes)).getBytes('UTF-8')
+            entries[e.name] = bytes
+        }
+    }
+    file.withOutputStream { out ->
+        def zip = new java.util.zip.ZipOutputStream(out)
+        zip.setLevel(java.util.zip.Deflater.BEST_COMPRESSION)
+        def manifest = 'META-INF/MANIFEST.MF'
+        (entries.containsKey(manifest) ? [manifest] : []).plus(entries.keySet().findAll { it != manifest }).each { name ->
+            def entry = new java.util.zip.ZipEntry(name)
+            entry.time = 946684800000L
+            zip.putNextEntry(entry)
+            zip.write(entries[name])
+            zip.closeEntry()
+        }
+        zip.close()
+    }
+}
+tasks.named('jar') {
+    exclude '**/Check*.class'
+    doLast { repack(archiveFile.get().asFile) }
+}
+
+// ---- dev flavour
+// What the dev loader carries: everything of main except the feature code (core, client), the release entry and the descriptors/mixin config of the release jar.
+def loaderContents = { Jar jarTask, SourceSet devSet ->
+    jarTask.with {
+        from(sourceSets.main.output) {
+            exclude 'kr/noteblock/notevocal/core/**', 'kr/noteblock/notevocal/client/**', 'kr/noteblock/notevocal/voice/**', 'kr/noteblock/notevocal/engine/**',
+                'kr/noteblock/notevocal/cache/**', 'kr/noteblock/notevocal/release/**',
+                'fabric.mod.json', 'notevocal.mixins.json', 'notevocal/**', '**/Check*'
+        }
+        from(devSet.output)
+        // the keys the loader trusts: the same file the publishing tool keeps (config/devchannel/pins.json)
+        from(rootProject.file('../../config/devchannel/pins.json')) { into 'notevocal/dev' }
+        exclude 'META-INF/*.kotlin_module'
+        doLast { repack(archiveFile.get().asFile) }
+    }
+}
+tasks.register('devLoaderJar', Jar) {
+    dependsOn tasks.named('classes'), tasks.named('devClasses'), tasks.named('processDevResources')
+    archiveFileName = "note-vocal-dev-${devLoaderVersion}+mc${mc}.jar"
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    inputs.property 'loaderVersion', devLoaderVersion
+    loaderContents(it, sourceSets.dev)
+}
+tasks.register('devTestLoaderJar', Jar) {
+    dependsOn tasks.named('classes'), tasks.named('devTestClasses'), tasks.named('processDevTestResources')
+    archiveFileName = "note-vocal-dev-test-${devLoaderVersion}+mc${mc}.jar"
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    loaderContents(it, sourceSets.devTest)
+}
+[tasks.named('processDevResources'), tasks.named('processDevTestResources')].each {
+    it.configure {
+        inputs.property 'loaderVersion', devLoaderVersion
+        filesMatching('fabric.mod.json') { expand version: devLoaderVersion }
+    }
+}
+def modulePropsDir = layout.buildDirectory.dir('module-props')
+def moduleProps = tasks.register('moduleProps') {
+    inputs.property 'version', moduleVersion
+    outputs.dir modulePropsDir
+    doLast {
+        def f = modulePropsDir.get().file('META-INF/notevocal-module.properties').asFile
+        f.parentFile.mkdirs()
+        f.text = "entry=kr.noteblock.notevocal.client.VocalModule\nversion=${moduleVersion}\n"
+    }
+}
+tasks.register('moduleJar', Jar) {
+    dependsOn tasks.named('classes'), moduleProps
+    archiveFileName = "notevocal-module-${moduleVersion}.jar"
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    from(sourceSets.main.output) {
+        include 'kr/noteblock/notevocal/core/**', 'kr/noteblock/notevocal/client/**', 'kr/noteblock/notevocal/voice/**', 'kr/noteblock/notevocal/engine/**',
+            'kr/noteblock/notevocal/cache/**', 'notevocal/**'
+        exclude '**/Check*'
+    }
+    from(modulePropsDir)
+    doLast { repack(archiveFile.get().asFile) }
+}
+tasks.register('devJars') { dependsOn tasks.named('devLoaderJar'), tasks.named('moduleJar') }
+
+// ---- release jar checks
+tasks.register('verifyReleaseIsolation') {
+    dependsOn tasks.named('jar')
+    inputs.file(tasks.named('jar').flatMap { it.archiveFile })
+    doLast {
+        new java.util.zip.ZipFile(tasks.named('jar').get().archiveFile.get().asFile).withCloseable { zip ->
+            zip.entries().each { entry ->
+                if (entry.name.contains('Check') || entry.name.contains('notevocal.check'))
+                    throw new GradleException("Development check leaked into release: ${entry.name}")
+            }
+        }
+        logger.lifecycle('PASS: release JAR excludes the development checks')
+    }
+}
+// The release jar has no dev loader, no module class loader and no download code. A jar (-PcheckJar=<path> to test another one) fails when it has the dev
+// package, a class that extends ClassLoader or calls defineClass, HTTP or socket classes, the signature/proof verification, or the dev channel's strings.
+// The superclass named by a class file (constant pool walk), for the check below.
+def superNameOf = { byte[] b ->
+    def d = new java.io.DataInputStream(new java.io.ByteArrayInputStream(b))
+    d.readInt(); d.readUnsignedShort(); d.readUnsignedShort()
+    int n = d.readUnsignedShort()
+    def utf = [:]
+    def clazz = [:]
+    for (int i = 1; i < n; i++) {
+        int tag = d.readUnsignedByte()
+        switch (tag) {
+            case 1: utf[i] = d.readUTF(); break
+            case 7: clazz[i] = d.readUnsignedShort(); break
+            case 8: case 16: case 19: case 20: d.readUnsignedShort(); break
+            case 15: d.readUnsignedByte(); d.readUnsignedShort(); break
+            case 3: case 4: case 9: case 10: case 11: case 12: case 17: case 18: d.readInt(); break
+            case 5: case 6: d.readLong(); i++; break
+            default: throw new GradleException("unknown constant pool tag ${tag}")
+        }
+    }
+    d.readUnsignedShort(); d.readUnsignedShort()
+    int sup = d.readUnsignedShort()
+    return sup == 0 ? '' : utf[clazz[sup]]
+}
+tasks.register('verifyReleaseNoDevCode') {
+    def jarFile = project.findProperty('checkJar') ? file(project.findProperty('checkJar')) : null
+    dependsOn tasks.named('jar')
+    inputs.file(tasks.named('jar').flatMap { it.archiveFile })
+    doLast {
+        def target = jarFile ?: tasks.named('jar').get().archiveFile.get().asFile
+        def forbiddenNames = [/kr\/noteblock\/notevocal\/dev\//, /ModuleClassLoader/, /ModuleScanner/, /DevChannel/, /HttpFetcher/]
+        def forbiddenStrings = ['java/net/http/', 'java/net/HttpURLConnection', 'java/net/URLConnection', 'java/net/Socket', 'java/net/URL',
+            'java/net/URI', 'java/net/URLClassLoader', 'java/security/SecureClassLoader', 'defineClass', 'SSHSIG', 'notevocal-dev',
+            'org/objectweb/asm', 'sk-ssh-ed25519', 'manifest.proof.json']
+        def problems = []
+        new java.util.zip.ZipFile(target).withCloseable { zip ->
+            zip.entries().each { e ->
+                if (e.directory) return
+                forbiddenNames.each { if (e.name =~ it) problems << "entry ${e.name}" }
+                if (!e.name.endsWith('.class') && !e.name.endsWith('.json')) return
+                def text = new String(zip.getInputStream(e).bytes, java.nio.charset.StandardCharsets.ISO_8859_1)
+                forbiddenStrings.each { if (text.contains(it)) problems << "${e.name} refers to ${it}" }
+                if (e.name.endsWith('.class')) {
+                    def sup = superNameOf(zip.getInputStream(e).bytes)
+                    if (sup in ['java/lang/ClassLoader', 'java/net/URLClassLoader', 'java/security/SecureClassLoader']) problems << "${e.name} is a class loader (extends ${sup})"
+                }
+            }
+        }
+        if (!problems.isEmpty()) throw new GradleException("Dev loader or download code in ${target.name}:\n  " + problems.take(20).join('\n  '))
+        logger.lifecycle("PASS: ${target.name} has no dev loader, class loader or download code")
+    }
+}
+// The shipped dev loader has the fixed origin and no test hooks: nothing of the test-only Origin (system properties of the test build) may be in it.
+tasks.register('verifyDevLoaderIsProduction') {
+    dependsOn tasks.named('devLoaderJar')
+    doLast {
+        def jarFile = tasks.named('devLoaderJar').get().archiveFile.get().asFile
+        def problems = []
+        new java.util.zip.ZipFile(jarFile).withCloseable { zip ->
+            zip.entries().each { e ->
+                if (e.directory || !e.name.endsWith('.class')) return
+                def text = new String(zip.getInputStream(e).bytes, java.nio.charset.StandardCharsets.ISO_8859_1)
+                if (text.contains('notevocal.devtest')) problems << e.name
+                if (e.name.endsWith('dev/Origin.class') && !text.contains('https://noteblock.kr/dev/notevocal/')) problems << "${e.name} has no fixed origin"
+            }
+        }
+        if (!problems.isEmpty()) throw new GradleException("Test hooks in the production dev loader: ${problems}")
+        logger.lifecycle("PASS: ${jarFile.name} is the production loader (fixed origin, no test hooks)")
+    }
+}
+tasks.named('check') { dependsOn tasks.named('verifyReleaseIsolation'), tasks.named('verifyReleaseNoDevCode'), tasks.named('verifyDevLoaderIsProduction') }

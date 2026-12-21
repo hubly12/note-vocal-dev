@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "notevocal",
+  "version": "${version}",
+  "name": "NoteVocal",
+  "description": "Singing note blocks: the NoteBlockTools vocal module's lyrics are sung locally by a native voice engine.",
+  "authors": ["hubly12"],
+  "license": "MIT",
+  "environment": "client",
+  "mixins": ["notevocal.mixins.json"],
+  "entrypoints": {
+    "client": ["kr.noteblock.notevocal.release.ReleaseEntry"],
+    "modmenu": ["kr.noteblock.notevocal.release.ModMenuCompat"]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.0",
+    "fabric-api": "*",
+    "minecraft": ["~26.3", "~26.4"],
+    "java": ">=25"
+  }
+}

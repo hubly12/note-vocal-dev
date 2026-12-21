@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "notevocal-dev",
+  "version": "${version}",
+  "name": "NoteVocal (dev channel)",
+  "description": "The NoteVocal loader for the dev channel: fetches, verifies and hot-reloads signed NoteVocal modules. Replaces the release NoteVocal.",
+  "authors": ["hubly12"],
+  "license": "MIT",
+  "environment": "client",
+  "mixins": ["notevocal-dev.mixins.json"],
+  "entrypoints": {
+    "client": ["kr.noteblock.notevocal.dev.DevEntry"]
+  },
+  "conflicts": {
+    "notevocal": "*"
+  },
+  "depends": {
+    "fabricloader": ">=0.20.0",
+    "fabric-api": "*",
+    "minecraft": ["~26.3", "~26.4"],
+    "java": ">=25"
+  }
+}
