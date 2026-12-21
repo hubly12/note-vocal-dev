@@ -19,6 +19,8 @@ const vectors = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
     const o = {pins: vectors.pins, now: c.now, jar: new Uint8Array(Buffer.from(c.jar_b64, 'base64')), uuid: c.player_uuid, mc: c.mc, loader: c.loader_version, lastSeq: c.last_seq};
     if (c.loader_jar_b64) { o.loaderJar = new Uint8Array(Buffer.from(c.loader_jar_b64, 'base64')); o.loaders = vectors.loaders; }
     if (c.source_tag) o.sourceTag = c.source_tag;
+    if (c.natives_b64) o.nativesFiles = Object.fromEntries(Object.entries(c.natives_b64).map(([p, b]) => [p, b === null ? null : new Uint8Array(Buffer.from(b, 'base64'))]));
+    if (c.native_file_b64) o.localNative = new Uint8Array(Buffer.from(c.native_file_b64, 'base64'));
     const rep = await RV.verify(Buffer.from(c.manifest, 'utf8'), c.sig, Buffer.from(c.proof, 'utf8'), o);
     out[c.name] = {kind: rep.kind, steps: Object.fromEntries(rep.steps.map(s => [s.id, s.status]))};
   }

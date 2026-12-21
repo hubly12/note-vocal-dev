@@ -146,8 +146,18 @@ public interface ModuleHost {
                     String sha256, String sourceRepo, String sourceCommit) {
     }
 
+    /** The native sound engine in use: empty version and hash for the one inside the loader; {@code choice} 0 not asked, 1 updates taken, 2 declined. */
+    record NativeFacts(String version, String sha256, int choice) {
+    }
+
     /** What the dev channel shows in the module's menu. Null in the release jar. */
     interface DevPanel {
+        /** The native engine in use and the player's choice about signed native updates (loader 0.3.0; older loaders throw a LinkageError). */
+        NativeFacts nativeFacts();
+
+        /** Takes or declines signed native updates (declining goes back to the engine inside the loader). */
+        void setNatives(boolean on);
+
         /** The loader's facts for the "공개 정보" screen. A loader older than 0.2.1 does not have this method (the module catches the LinkageError). */
         DevFacts facts();
 

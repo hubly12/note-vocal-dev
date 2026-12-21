@@ -85,7 +85,7 @@ public final class VocalEngine implements AutoCloseable {
         final Position pos;
         final long probeNanos;
         final Gain gain = new Gain();
-        int at, fadeLeft, started, fadeIn, loop, extend;
+        int at, fadeLeft, started, fadeIn;
         boolean probed, fading;
 
         ClipVoice(Clip clip, ClipKey key, HistKey history, int voice, Position pos, long probeNanos) {
@@ -734,18 +734,14 @@ public final class VocalEngine implements AutoCloseable {
         if (clips.size() >= 24) clips.remove(0);
         ClipVoice voice = new ClipVoice(clip, key, history, r.key(), r.pos(), r.arrivalNanos());
         if (!key.glides() && leadSkipMs > 0) {
-            int skip = Math.min(leadSkipMs * rate / 1000, Math.max(0, clip.vowelFrames() - rate / 50));
+            // only the silence before the sound is skipped (a hiss such as sh or ch starts quietly and is part of the syllable), never more than 빠른 시작 asks
+            int skip = Math.min(Math.min(leadSkipMs * rate / 1000, clip.silentLead()), Math.max(0, clip.vowelFrames() - rate / 50));
             if (skip > 0 && skip < clip.frames() - rate / 10) {
                 voice.at = skip;
                 voice.started = skip;
                 voice.fadeIn = rate / 330; // 3 ms
-                if (clip.cut()) {
-                    // the clip now runs out `skip` early, before the next note takes the voice: its last steady stretch (a whole number of
-                    // periods of the pitch) goes round again to fill the time
-                    double period = rate / (440.0 * Math.pow(2, (key.midi() - 69) / 12.0));
-                    voice.loop = (int) Math.min(clip.frames() / 2, Math.max(1, Math.round(period * Math.max(1, Math.round(rate * 0.015 / period)))));
-                    voice.extend = skip;
-                }
+                // a clip that was cut by the next note now ends `skip` early: that is a short rest before the next note, not a stretch repeated to fill it
+                // (a verbatim repeat of the last 15 ms sounds like a buzzing robot)
             }
         }
         clips.add(voice);
@@ -920,7 +916,7 @@ public final class VocalEngine implements AutoCloseable {
         for (int i = clips.size() - 1; i >= 0; i--) {
             ClipVoice c = clips.get(i);
             short[] pcm = c.clip.pcm();
-            int length = pcm.length + c.extend;
+            int length = pcm.length;
             int n = Math.min(BLOCK, length - c.at);
             if (n <= 0) {
                 if (c.clip.cut() && !c.fading && scheduler.sounding(c.voice)) clipShort.incrementAndGet();
@@ -929,19 +925,7 @@ public final class VocalEngine implements AutoCloseable {
             }
             for (int k = 0; k < n; k++) {
                 int at = c.at + k;
-                float v;
-                if (c.extend > 0 && at >= pcm.length - c.loop) {
-                    // the last steady stretch goes round again; the end of each round blends into the samples before the stretch, so that the wrap
-                    // (a whole number of nominal periods, not of the real ones: vibrato) is not a step
-                    int m = (at - (pcm.length - c.loop)) % c.loop, xf = Math.min(96, c.loop / 2), src = pcm.length - c.loop + m;
-                    v = pcm[src] / 32768f;
-                    if (m >= c.loop - xf && src - c.loop >= 0) {
-                        float w = (m - (c.loop - xf) + 1f) / xf;
-                        v = (1 - w) * v + w * (pcm[src - c.loop] / 32768f);
-                    }
-                } else {
-                    v = pcm[at < pcm.length ? at : pcm.length - c.loop + (at - pcm.length) % c.loop] / 32768f;
-                }
+                float v = pcm[at] / 32768f;
                 if (at - c.started < c.fadeIn) v *= (at - c.started + 1f) / c.fadeIn;
                 int fromEnd = length - at;
                 if (c.clip.cut() && fromEnd < 240) v *= fromEnd / 240f;

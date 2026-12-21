@@ -21,10 +21,13 @@ public final class NativeLibrary implements NativeBackend {
     private final MethodHandle englishLoad, englishLoaded, word, prepare, abi, voiceNew, voiceFree, setParams, noteOn, noteOff, render, isIdle, lastError;
     private final Path path;
 
-    private NativeLibrary(Path path) {
+    private final Arena libraryArena;
+
+    private NativeLibrary(Path path, Arena libraryArena) {
         this.path = path;
+        this.libraryArena = libraryArena;
         Linker linker = Linker.nativeLinker();
-        SymbolLookup lib = SymbolLookup.libraryLookup(path, Arena.global());
+        SymbolLookup lib = SymbolLookup.libraryLookup(path, libraryArena);
         abi = bind(linker, lib, "nv_abi_version", FunctionDescriptor.of(ValueLayout.JAVA_INT));
         voiceNew = bind(linker, lib, "nv_voice_new", FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
         voiceFree = bind(linker, lib, "nv_voice_free", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
@@ -45,17 +48,70 @@ public final class NativeLibrary implements NativeBackend {
         return linker.downcallHandle(lib.find(name).orElseThrow(() -> new UnsatisfiedLinkError("missing " + name)), fd);
     }
 
-    /** Loads the DLL at {@code path}; throws when it cannot be loaded or speaks another ABI. */
+    /** Loads the DLL at {@code path} for the rest of the process; throws when it cannot be loaded or speaks another ABI. */
     public static NativeLibrary open(Path path) {
-        NativeLibrary lib = new NativeLibrary(path);
+        return open(path, false);
+    }
+
+    /**
+     * Loads the DLL at {@code path}; with {@code unloadable} the library lives in an arena of its own and {@link #close()} unloads it (the file can then be replaced or
+     * deleted). Throws when it cannot be loaded or speaks another ABI.
+     */
+    public static NativeLibrary open(Path path, boolean unloadable) {
+        Arena arena = unloadable ? Arena.ofShared() : Arena.global();
+        NativeLibrary lib;
+        try {
+            lib = new NativeLibrary(path, arena);
+        } catch (RuntimeException | Error e) {
+            if (unloadable) arena.close();
+            throw e;
+        }
         int version;
         try {
             version = (int) lib.abi.invokeExact();
         } catch (Throwable t) {
+            if (unloadable) arena.close();
             throw new IllegalStateException("nv_abi_version failed", t);
         }
-        if (version != ABI) throw new IllegalStateException("native ABI " + version + ", this mod needs " + ABI);
+        if (version != ABI) {
+            if (unloadable) arena.close();
+            throw new IllegalStateException("native ABI " + version + ", this mod needs " + ABI);
+        }
         return lib;
+    }
+
+    /** Unloads a library opened with {@code unloadable}; nothing may call it afterwards (every voice must be freed and no call may be running). */
+    public void close() {
+        if (libraryArena.scope().isAlive() && libraryArena != Arena.global()) libraryArena.close();
+    }
+
+    /**
+     * A short render with a fresh voice: the library answers, the numbers are finite, something sounds and the lengths are right. Returns null when it is fine,
+     * else the reason. This is what a downloaded native has to pass before it replaces the one in use.
+     */
+    public String selfTest() {
+        NativeVoice v = null;
+        try {
+            v = create(48000, 1);
+            v.setParams(0, 1, 0, 25, 5, 0.1f, 0, 1);
+            if (v.noteOn("라", 60, 0.8f, false, false, 0, 0) < 0) return "noteOn failed";
+            float[] block = new float[256];
+            float peak = 0;
+            for (int i = 0; i < 40; i++) {
+                if (v.render(block, 256) != 256) return "render returned a wrong length";
+                for (float f : block) {
+                    if (!Float.isFinite(f)) return "render produced a non-finite sample";
+                    peak = Math.max(peak, Math.abs(f));
+                }
+            }
+            if (peak < 1e-3f) return "render is silent";
+            if (peak > 2f) return "render is far too loud";
+            return null;
+        } catch (RuntimeException e) {
+            return "self-test threw " + e;
+        } finally {
+            if (v != null) free(v);
+        }
     }
 
     /** SHA-256 of the library file: the cache's key includes it, so audio of another engine build is never reused. */

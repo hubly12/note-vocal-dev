@@ -59,6 +59,12 @@
       <input type="file" id="loader" accept=".jar,application/java-archive">
       <p class="hint" id="picked-loader">고른 파일이 없어요. 고르면 공식 로더 목록(버전별 SHA-256)과 비교하고, 이 릴리스가 필요로 하는 로더 버전을 만족하는지 알려 줘요. 파일은 이 브라우저 안에서만 읽어요.</p>
     </div>
+    <div class="field">
+      <label for="native">내가 가진 네이티브 파일 (선택)</label>
+      <input type="file" id="native" accept=".dll,.so,.dylib,application/octet-stream">
+      <p class="hint" id="picked-native">고른 파일이 없어요. 고르면 이 릴리스의 어느 플랫폼 파일과 같은 바이트인지 알려 줘요. 이 릴리스에 네이티브가 없으면 해당 없어요. 파일은 이 브라우저 안에서만 읽어요.</p>
+    </div>
+    <label class="check"><input type="checkbox" id="natives-all"> 네이티브 파일을 네 플랫폼 모두 받아 확인 (기본은 이 PC의 플랫폼만, 파일당 수 MB)</label>
     <label class="check"><input type="checkbox" id="online" checked> 온라인 교차 확인 (고정된 감사 키가 DNS TXT가 가리키는 공개 키 목록과 같은지, 소스 저장소의 태그가 manifest의 커밋을 가리키는지)</label>
     <div class="row">
       <button type="submit" class="go" id="run">다시 확인하기</button>

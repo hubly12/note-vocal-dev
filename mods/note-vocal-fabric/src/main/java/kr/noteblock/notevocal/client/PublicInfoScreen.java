@@ -25,7 +25,7 @@ final class PublicInfoScreen extends VScreen {
     @Override
     protected void init() {
         DevFacts facts = PublicInfo.facts(panel);
-        List<PublicInfo.Page> pages = PublicInfo.pages(facts, panel.statusLine());
+        List<PublicInfo.Page> pages = PublicInfo.pages(facts, panel.statusLine(), PublicInfo.nativeFacts(panel));
         page = Math.max(0, Math.min(pages.size() - 1, page));
         var font = Minecraft.getInstance().font;
         int w = Math.min(this.width - 20, 380), x = this.width / 2 - w / 2, y = 8;

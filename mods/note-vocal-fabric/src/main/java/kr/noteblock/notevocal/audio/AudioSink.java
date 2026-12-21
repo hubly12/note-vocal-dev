@@ -13,6 +13,11 @@ public interface AudioSink extends AutoCloseable {
     /** Milliseconds of audio queued in the sink right now (device buffer), for latency measurements. */
     double queuedMs();
 
+    /** The device stopped taking audio (a wedged line, an unplugged or switched device): it does not drain for seconds. The loader then opens it again. */
+    default boolean stalled() {
+        return false;
+    }
+
     /** Device facts for a bug report (rate, buffer, underruns, mixers); empty when there is nothing to tell. */
     default String facts() {
         return "";

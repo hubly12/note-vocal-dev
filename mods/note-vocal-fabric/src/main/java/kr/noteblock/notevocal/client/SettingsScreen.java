@@ -63,6 +63,12 @@ public final class SettingsScreen extends VScreen {
             VocalSettings.save();
             VocalAudio.restart();
         }), "소리 장치에 미리 쌓아 두는 소리의 길이예요. 적을수록 빠르지만 끊길 수 있어요"));
+        l.add((x, y, w) -> {
+            Button[] self = new Button[1];
+            self[0] = button(x, y, w, "소리 장치 다시 열기", "윈도우의 기본 소리 장치를 바꿨거나 소리가 이상해졌을 때 눌러 보세요", () -> {
+                self[0].setMessage(Component.literal(VocalAudio.reopenDevice() ? "소리 장치를 다시 열었어요" : "다시 열지 못했어요 (로그를 봐 주세요)"));
+            });
+        });
         l.add((x, y, w) -> labels = button(x, y, w, "", () -> {
             VocalSettings.labelsAlways = !VocalSettings.labelsAlways;
             changed(false);

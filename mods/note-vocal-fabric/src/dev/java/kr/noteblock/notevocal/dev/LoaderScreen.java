@@ -14,7 +14,7 @@ final class LoaderScreen extends Screen {
     private final Screen parent;
     private final DevChannel channel;
     private final String verifyUrl;
-    private StringWidget status, reason, when, hint, notice;
+    private StringWidget status, reason, when, hint, notice, natives;
     private int noticeTicks;
     private Button apply, consent;
 
@@ -36,6 +36,8 @@ final class LoaderScreen extends Screen {
         reason = addRenderableWidget(new StringWidget(x, y, w, 10, Component.literal(""), font));
         y += 14;
         when = addRenderableWidget(new StringWidget(x, y, w, 10, Component.literal(""), font));
+        y += 14;
+        natives = addRenderableWidget(new StringWidget(x, y, w, 10, Component.literal(""), font));
         y += 14;
         hint = addRenderableWidget(new StringWidget(x, y, w, 10, Component.literal(""), font));
         y += 14;
@@ -68,6 +70,9 @@ final class LoaderScreen extends Screen {
 
     private void refresh() {
         status.setMessage(Component.literal(channel.statusLine()));
+        var nat = channel.nativeFacts();
+        natives.setMessage(Component.literal("소리 엔진: " + (nat.sha256().isEmpty() ? "내장" : "받은 서명 엔진 " + nat.version() + " (" + nat.sha256().substring(0, 8) + ")")
+            + " · 네이티브 업데이트: " + (nat.choice() == 1 ? "받음" : nat.choice() == 2 ? "안 받음" : "아직 안 물어봤어요")));
         String r = channel.lastReason(), e = channel.lastStartError();
         reason.setMessage(Component.literal(!r.isEmpty() ? "이유: " + r : !e.isEmpty() ? "시작 실패: " + e : "받은 릴리스: " + channel.state().lastSeq));
         long ago = channel.secondsSinceCheck();

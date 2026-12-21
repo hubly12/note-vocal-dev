@@ -30,6 +30,18 @@ public final class NativeLoader {
         return null;
     }
 
+    /** The platform entry name in the manifest's natives ({@code windows-x86_64}...), or null when the OS/architecture is not supported. */
+    public static String platformKey() {
+        String r = resourceName();
+        return r == null ? null : r.substring("natives/".length(), r.indexOf('/', "natives/".length()));
+    }
+
+    /** The file extension a native library has on this system. */
+    public static String libraryExtension() {
+        String r = resourceName();
+        return r == null ? "bin" : r.substring(r.lastIndexOf('.') + 1);
+    }
+
     /**
      * @param gameDir the game directory; {@code loader} finds the resource (the mod's class loader)
      * @throws IllegalStateException with a message fit for a log when the library cannot be loaded

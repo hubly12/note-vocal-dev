@@ -31,6 +31,11 @@
       "version": "0.2.4",
       "sha256": "7c0b9d5289f332c3c7f4aca15471e96a116aaf716c228e450ae4c196ddb341a6",
       "built": "2026-12-21"
+    },
+    {
+      "version": "0.3.0",
+      "sha256": "742252ae217cf9b4a15e9be53afaa66ac0e1702b94f7b71266498809be6f332e",
+      "built": "2026-12-21"
     }
   ]
 }

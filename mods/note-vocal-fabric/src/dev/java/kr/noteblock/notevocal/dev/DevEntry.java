@@ -54,11 +54,14 @@ public final class DevEntry implements ClientModInitializer {
             () -> new DevChannel.ClientInfo(mc, loaderVersion, uuid()), System::currentTimeMillis, runner, DevEntry::toast, Origin::event);
         holder.channel = ch;
         channel = ch;
+        ch.setNativeControl(PlatformHost.nativeControl());
         ch.setPollPeriod(Origin.pollMillis());
+        Origin.configure(ch);
         if (Origin.autoConsent() && !ch.consent()) ch.setConsent(true);
         ch.startup();
         if (ch.consent()) ch.startPolling(0);
         ClientTickEvents.END_CLIENT_TICK.register(DevEntry::tick);
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(c -> ch.stopping());
         // the game server may say "look now": no URL and no code travel with it, the content is never read
         var hint = VocalPayload.type("dev_check");
         PayloadTypeRegistry.clientboundPlay().register(hint, VocalPayload.codec(hint));
@@ -97,7 +100,15 @@ public final class DevEntry implements ClientModInitializer {
             return;
         }
         ch.tick();
+        if (ch.nativesAskPending() && !nativeAsked && mc.gui.screen() == null && mc.level != null) {
+            nativeAsked = true;
+            mc.gui.setScreen(new NativeConsentScreen(null, ch));
+        } else if (!ch.nativesAskPending()) {
+            nativeAsked = false;
+        }
     }
+
+    private static boolean nativeAsked;
 
     /** A module's screens are closed before the module stops: nothing of the old class loader stays on the screen. */
     private static void closeScreens(ClassLoader loader) {

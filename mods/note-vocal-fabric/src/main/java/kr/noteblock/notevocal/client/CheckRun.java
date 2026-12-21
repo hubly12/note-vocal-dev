@@ -301,6 +301,13 @@ public final class CheckRun {
 
     /** A dev panel with made-up facts, to look at the dev-only screens. */
     private static final kr.noteblock.notevocal.api.ModuleHost.DevPanel STUB_PANEL = new kr.noteblock.notevocal.api.ModuleHost.DevPanel() {
+        public kr.noteblock.notevocal.api.ModuleHost.NativeFacts nativeFacts() {
+            return new kr.noteblock.notevocal.api.ModuleHost.NativeFacts("0.1.1", "89abcdef".repeat(8), 1);
+        }
+
+        public void setNatives(boolean on) {
+        }
+
         public kr.noteblock.notevocal.api.ModuleHost.DevFacts facts() {
             return new kr.noteblock.notevocal.api.ModuleHost.DevFacts("https://noteblock.kr/dev/notevocal/",
                 java.util.List.of("manifest.json", "manifest.json.sig", "manifest.proof.json", "notevocal-module-0.6.0-dev.2.jar"), 600, "notevocal-dev-loader",

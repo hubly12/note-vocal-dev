@@ -385,7 +385,77 @@ def check_manifest(raw, now, uuid=None, mc=None, loader=None, last_seq=None):
         raise Refused("bad module entry")
     if not re.fullmatch(r"[A-Za-z0-9._+-]+\.jar", mod["url"]):
         raise Refused("module url must be a plain file name")
+    if "natives" in m:
+        check_natives_entry(m["natives"], lo)
     return m
+
+
+PLATFORMS = ("windows-x86_64", "linux-x86_64", "macos-aarch64", "macos-x86_64")
+NATIVES_LOADER_MIN = "0.3.0"
+NATIVE_URL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
+
+
+def _is_int(x):
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def check_natives_entry(n, lo):
+    """`natives` of the manifest: exactly version, abi, files; only the four known platforms; each file exactly url, size, sha256;
+    and loader.min >= 0.3.0 (an older loader would ignore the field)."""
+    if not (isinstance(n, dict) and set(n) == {"version", "abi", "files"}):
+        raise Refused("natives must be exactly version, abi, files")
+    if not (isinstance(n["version"], str) and NATIVE_URL.match(n["version"])):
+        raise Refused("bad natives version")
+    if not (_is_int(n["abi"]) and n["abi"] >= 1):
+        raise Refused("bad natives abi")
+    files = n["files"]
+    if not (isinstance(files, dict) and files):
+        raise Refused("natives has no files")
+    for plat, f in files.items():
+        if plat not in PLATFORMS:
+            raise Refused("unknown natives platform %s" % plat)
+        if not (isinstance(f, dict) and set(f) == {"url", "size", "sha256"}):
+            raise Refused("natives file entry must be exactly url, size, sha256")
+        if not (isinstance(f["url"], str) and NATIVE_URL.match(f["url"])):
+            raise Refused("natives url must be a plain file name")
+        if not (_is_int(f["size"]) and f["size"] > 0):
+            raise Refused("bad natives size")
+        if not (isinstance(f["sha256"], str) and HEX64.match(f["sha256"])):
+            raise Refused("bad natives sha256")
+    if not lo or vkey(lo) < vkey(NATIVES_LOADER_MIN):
+        raise Refused("a release with natives needs loader.min %s or newer" % NATIVES_LOADER_MIN)
+
+
+def check_native_files(manifest, files):
+    """files = {platform: bytes | None} of what was fetched; None = the file could not be fetched."""
+    n = manifest.get("natives")
+    if n is None:
+        return "this release carries no native files (the loader's built-in engine)"
+    done = []
+    for plat in PLATFORMS:
+        if plat not in n["files"] or plat not in files:
+            continue
+        f, b = n["files"][plat], files[plat]
+        if b is None:
+            raise Refused("the file for %s is missing (%s)" % (plat, f["url"]))
+        if len(b) != f["size"] or hashlib.sha256(b).hexdigest() != f["sha256"]:
+            raise Refused("the file for %s differs from the manifest (size or sha256)" % plat)
+        done.append(plat)
+    if not done:
+        raise Refused("no native file was checked")
+    return "natives %s, abi %d: %s match size and sha256" % (n["version"], n["abi"], ", ".join(done))
+
+
+def match_native_file(manifest, data):
+    """Which platform entry is this file? Answers by SHA-256 and size."""
+    n = manifest.get("natives")
+    if n is None:
+        raise Refused("this release carries no native files")
+    h = hashlib.sha256(data).hexdigest()
+    hit = [p for p in PLATFORMS if p in n["files"] and n["files"][p]["sha256"] == h and n["files"][p]["size"] == len(data)]
+    if not hit:
+        raise Refused("sha256 %s matches no native file of this release" % h)
+    return "same bytes as the release's %s (%s)" % (", ".join(hit), n["files"][hit[0]]["url"])
 
 
 def canonical_uuid(u):
@@ -493,14 +563,25 @@ def check_loader(loader_jar, loaders, manifest):
     return "official loader %s%s" % (entry["version"], (", meets the required %s" % lo) if lo else "")
 
 
+def _natives_info(manifest):
+    """Display copy of `natives` when it has the expected shape (the manifest step is what refuses a bad one)."""
+    n = manifest.get("natives")
+    if not (isinstance(n, dict) and isinstance(n.get("files"), dict)):
+        return None
+    return {"version": n.get("version"), "abi": n.get("abi"),
+            "files": {p: {"url": f.get("url"), "size": f.get("size"), "sha256": f.get("sha256")} for p, f in n["files"].items() if isinstance(f, dict)}}
+
+
 STEP_TITLES = {"signature": "서명 (YubiKey)", "proof": "감사 기록 포함 증명", "manifest": "릴리스 규칙", "module": "모듈 파일",
                "build": "내가 빌드한 파일과 비교", "keys": "공개 키 교차 확인",
-               "source": "소스 저장소 교차 확인", "loader": "내 로더 jar 확인"}
-KINDS = ("signature", "proof", "manifest", "module", "keys", "source")
+               "source": "소스 저장소 교차 확인", "loader": "내 로더 jar 확인",
+               "natives": "네이티브 파일", "nativefile": "내 네이티브 파일과 비교"}
+KINDS = ("signature", "proof", "manifest", "module", "natives", "keys", "source")
 
 
 def verify(manifest_raw, sig_text, proof_raw, pins, *, now, jar=None, local_jar=None, uuid=None, mc=None, loader=None,
-           last_seq=None, keys_check=None, source_check=None, loader_jar=None, loaders=None, use_lib=True):
+           last_seq=None, keys_check=None, source_check=None, loader_jar=None, loaders=None, use_lib=True,
+           natives_files=None, local_native=None):
     """Every step is run; `kind` is the first failed release step ('ok' when none): signature, proof, manifest, module, keys."""
     steps, info = [], {}
 
@@ -527,7 +608,8 @@ def verify(manifest_raw, sig_text, proof_raw, pins, *, now, jar=None, local_jar=
         m = manifest["module"]
         info = {"seq": manifest["seq"], "issued": manifest["issued"], "expires": manifest["expires"], "version": m["version"],
                 "sha256": m["sha256"], "size": m["size"], "testers": tester_count(manifest), "loader_min": (manifest.get("loader") or {}).get("min"),
-                "mc": manifest.get("mc"), "source": source_of(manifest), "revoked": manifest.get("revoked"), "notes": manifest.get("notes")}
+                "mc": manifest.get("mc"), "source": source_of(manifest), "revoked": manifest.get("revoked"), "notes": manifest.get("notes"),
+                "natives": _natives_info(manifest)}
     except (ValueError, KeyError, TypeError, AttributeError):
         pass
     def proof():
@@ -543,6 +625,8 @@ def verify(manifest_raw, sig_text, proof_raw, pins, *, now, jar=None, local_jar=
         return "seq %d, valid until %s, %d testers" % (checked["seq"], checked["expires"], tester_count(checked))
     run("manifest", rules)
     run("module", lambda: check_module(checked, jar), skip=None if checked and jar is not None else ("no jar given" if jar is None else "manifest refused"))
+    run("natives", lambda: check_native_files(checked, natives_files),
+        skip=None if checked and (natives_files is not None or "natives" not in checked) else ("manifest refused" if not checked else "not fetched (the page fetches them; the CLI reads them next to the manifest)"))
     run("keys", lambda: check_keys(pins, keys_check[0], keys_check[1]), skip=None if keys_check else "not requested (--online)")
     parsed = checked or manifest
     run("source", lambda: check_source(parsed, parsed["module"]["version"], source_check), skip=None if source_check is not None and parsed else "not requested (--online)")
@@ -553,6 +637,8 @@ def verify(manifest_raw, sig_text, proof_raw, pins, *, now, jar=None, local_jar=
         build = ok
         steps.append({"id": "build", "title": STEP_TITLES["build"], "status": "PASS" if ok else "FAIL",
                       "detail": ("same bytes as the release" if ok else "sha256 %s differs from the release's %s" % (hashlib.sha256(local_jar).hexdigest(), manifest["module"]["sha256"]))})
+    if local_native is not None:
+        run("nativefile", lambda: match_native_file(parsed, local_native), skip=None if parsed else "manifest unreadable")
     kind = next((s["id"] for s in steps if s["status"] == "FAIL" and s["id"] in KINDS), "ok")
     return {"verdict": "VALID" if kind == "ok" else "INVALID", "kind": kind, "steps": steps, "info": info, "build_matches": build}
 
@@ -620,6 +706,9 @@ def main(argv=None):
     ap.add_argument("--online", action="store_true", help="also compare the pinned audit keys with the DNS TXT pin and the module source tag with GitHub")
     ap.add_argument("--loader-jar", help="the dev loader jar you installed: is it an official one, and new enough for this release?")
     ap.add_argument("--loaders", help="loaders.json (default: config/devchannel/loaders.json of the repo, or next to this script)")
+    ap.add_argument("--native-platform", action="append", choices=PLATFORMS,
+                    help="check only this platform's native file (repeatable; default: every platform the release lists)")
+    ap.add_argument("--native-file", help="a native file you have: which platform entry of the release is it?")
     ap.add_argument("--uuid")
     ap.add_argument("--mc")
     ap.add_argument("--loader")
@@ -644,6 +733,17 @@ def main(argv=None):
             pass
     except (OSError, urllib.error.URLError, ValueError, KeyError, TypeError) as e:
         raise SystemExit("cannot read the release: %s" % e)
+    natives_files = None
+    n = manifest.get("natives") if isinstance(manifest, dict) else None
+    if isinstance(n, dict) and isinstance(n.get("files"), dict):
+        natives_files = {}
+        for plat, f in n["files"].items():
+            if a.native_platform and plat not in a.native_platform:
+                continue
+            try:
+                natives_files[plat] = read(f["url"])
+            except (OSError, urllib.error.URLError, KeyError, TypeError):
+                natives_files[plat] = None
     keys_check = None
     if a.online:
         try:
@@ -656,7 +756,8 @@ def main(argv=None):
     loader_jar = Path(a.loader_jar).read_bytes() if a.loader_jar else None
     loaders = load_loaders(_find_loaders(a.loaders)) if loader_jar is not None else None
     rep = verify(manifest_raw, sig, proof, pins, now=now, jar=jar, local_jar=local, uuid=a.uuid, mc=a.mc, loader=a.loader,
-                 last_seq=a.last_seq, keys_check=keys_check, source_check=source_check, loader_jar=loader_jar, loaders=loaders)
+                 last_seq=a.last_seq, keys_check=keys_check, source_check=source_check, loader_jar=loader_jar, loaders=loaders,
+                 natives_files=natives_files, local_native=Path(a.native_file).read_bytes() if a.native_file else None)
     if a.json:
         print(json.dumps(rep, indent=2, ensure_ascii=False))
     else:
@@ -666,6 +767,11 @@ def main(argv=None):
         if i:
             print("\nrelease seq %s, module %s, sha256 %s\n  issued %s, expires %s, %s testers, loader >= %s, Minecraft %s" % (
                 i["seq"], i["version"], i["sha256"], i["issued"], i["expires"], i["testers"], i["loader_min"], ",".join(i["mc"] or [])))
+            if i.get("natives"):
+                nn = i["natives"]
+                print("  natives %s, abi %s" % (nn["version"], nn["abi"]))
+                for plat, f in nn["files"].items():
+                    print("    %-15s %9s bytes  %s  %s" % (plat, f["size"], f["sha256"], f["url"]))
             if i["source"]:
                 print("  source %s @ %s" % (i["source"]["repo"], i["source"]["commit"]))
             for n in i.get("notes") or []:
@@ -673,7 +779,7 @@ def main(argv=None):
             if i.get("revoked"):
                 print("  revoked seqs: %s" % ", ".join(str(x) for x in i["revoked"]))
         print("\nVERDICT: %s%s" % (rep["verdict"], "" if rep["kind"] == "ok" else " (first failure: %s)" % rep["kind"]))
-    loader_bad = any(st["id"] == "loader" and st["status"] == "FAIL" for st in rep["steps"])
+    loader_bad = any(st["id"] in ("loader", "nativefile") and st["status"] == "FAIL" for st in rep["steps"])
     return 0 if rep["verdict"] == "VALID" and rep["build_matches"] is not False and not loader_bad else 1
 
 

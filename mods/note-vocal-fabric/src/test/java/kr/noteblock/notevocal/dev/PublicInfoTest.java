@@ -18,6 +18,13 @@ class PublicInfoTest {
     @Test
     void aLoaderWithoutFactsGivesAnHonestNoticeInsteadOfMadeUpAddresses() {
         ModuleHost.DevPanel old = new ModuleHost.DevPanel() {
+            public ModuleHost.NativeFacts nativeFacts() {
+                throw new NoSuchMethodError("nativeFacts");
+            }
+
+            public void setNatives(boolean on) {
+            }
+
             public ModuleHost.DevFacts facts() {
                 throw new NoSuchMethodError("facts");
             }

@@ -196,6 +196,18 @@ final class VocalAudio {
         if (c != null) c.clear();
     }
 
+    /** "소리 장치 다시 열기": the sound device is opened again (a changed system default, a wedged line). False on a loader that cannot. */
+    static boolean reopenDevice() {
+        if (host == null) return false;
+        try {
+            host.output().reopen();
+            return true;
+        } catch (java.io.IOException | LinkageError e) {
+            LOG.warn("NoteVocal could not reopen the sound device", e);
+            return false;
+        }
+    }
+
     /** Settings changed (pool size, quality): the engine is rebuilt on the next sound. */
     static void restart() {
         shutdown();

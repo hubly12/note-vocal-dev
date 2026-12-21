@@ -105,6 +105,11 @@ final class Origin {
         }
     }
 
+    static void configure(DevChannel channel) {
+        String choice = System.getProperty("notevocal.devtest.nativechoice");
+        if (choice != null && channel.state().nativesChoice == 0) channel.setNativesChoice(Integer.parseInt(choice));
+    }
+
     static void event(String line) {
         String p = System.getProperty("notevocal.devtest.events");
         if (p == null) return;

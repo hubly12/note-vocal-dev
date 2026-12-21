@@ -62,8 +62,8 @@ sourceSets {
 dependencies {
     testImplementation sourceSets.dev.output
 }
-def devLoaderVersion = project.findProperty('devLoaderVersion') ?: '0.2.4'
-def moduleVersion = project.findProperty('moduleVersion') ?: '0.6.0-dev.5'
+def devLoaderVersion = project.findProperty('devLoaderVersion') ?: '0.3.0'
+def moduleVersion = project.findProperty('moduleVersion') ?: '0.6.0-dev.6'
 
 test {
     useJUnitPlatform()
@@ -90,7 +90,7 @@ loom {
             programArgs '--username', project.findProperty('user') ?: 'VocalTester'
             if (project.hasProperty('vuuid')) programArgs '--uuid', project.property('vuuid')
             property 'fabric.addMods', project.findProperty('devmods') ?: ''
-            ['origin', 'pins', 'events', 'poll', 'consent', 'state', 'loaderscreen', 'loaderkey', 'consentshot', 'faketitle'].each { k ->
+            ['origin', 'pins', 'events', 'poll', 'consent', 'state', 'loaderscreen', 'loaderkey', 'consentshot', 'faketitle', 'nativechoice'].each { k ->
                 if (project.hasProperty('devtest.' + k)) property 'notevocal.devtest.' + k, project.property('devtest.' + k)
             }
             property 'notevocal.dll', project.findProperty('dll') ?: nativeDll.absolutePath

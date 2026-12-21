@@ -41,6 +41,14 @@ public final class DevState {
     public String lastManifestSha = "";
     public List<Integer> revoked = new ArrayList<>();
     public Slot current, previous, staged;
+    /** The signed native engine: 0 not asked yet, 1 the player takes native updates, 2 declined (the engine inside the loader is used). */
+    public int nativesChoice;
+    /** The native engine in use (not the built-in one) and the one downloaded and waiting. */
+    public Slot currentNative, stagedNative;
+    /** SHA-256 of a native that was swapped in and has not yet run for a minute: a game that ends with this set crashed inside it (a native crash cannot be caught), so it is not loaded again. */
+    public String nativeTrial = "";
+    /** Natives that failed their self-test or did not load: never tried again. */
+    public List<String> badNative = new ArrayList<>();
     /** The module of the last accepted release, whatever became of it: a manual retry has something to start when nothing is current or staged. */
     public Slot last;
     /** Modules that failed to start or kept throwing: never staged again. */

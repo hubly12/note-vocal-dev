@@ -17,8 +17,11 @@ const ReleaseVerify = (() => {
   const FILES_AUDIT = 'https://files.noteblock.kr/audit/';
   const enc = new TextEncoder();
   const RE_HEX64 = /^[0-9a-f]{64}$/, RE_COMMIT = /^[0-9a-f]{40}$/, RE_REPO = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-  const STEP_KO = {signature: '서명 (YubiKey)', proof: '감사 기록 포함 증명', manifest: '릴리스 규칙', module: '모듈 파일', build: '내가 빌드한 파일과 비교', source: '소스 저장소 교차 확인', loader: '내 로더 jar 확인', keys: '공개 키 교차 확인'};
-  const KINDS = ['signature', 'proof', 'manifest', 'module', 'keys', 'source'];
+  const STEP_KO = {signature: '서명 (YubiKey)', proof: '감사 기록 포함 증명', manifest: '릴리스 규칙', module: '모듈 파일', build: '내가 빌드한 파일과 비교', source: '소스 저장소 교차 확인', loader: '내 로더 jar 확인', keys: '공개 키 교차 확인', natives: '네이티브 파일', nativefile: '내 네이티브 파일과 비교'};
+  const KINDS = ['signature', 'proof', 'manifest', 'module', 'natives', 'keys', 'source'];
+  const PLATFORMS = ['windows-x86_64', 'linux-x86_64', 'macos-aarch64', 'macos-x86_64'];
+  const NATIVES_LOADER_MIN = '0.3.0';
+  const RE_NATIVE_URL = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
 
   // The keys this page pins. Do not edit by hand: tools/devchannel/embed-pins.py copies config/devchannel/pins.json here.
   const PINS = /*pins*/{
@@ -83,6 +86,11 @@ const ReleaseVerify = (() => {
       {
         "version": "0.2.4",
         "sha256": "7c0b9d5289f332c3c7f4aca15471e96a116aaf716c228e450ae4c196ddb341a6",
+        "built": "2026-12-21"
+      },
+      {
+        "version": "0.3.0",
+        "sha256": "742252ae217cf9b4a15e9be53afaa66ac0e1702b94f7b71266498809be6f332e",
         "built": "2026-12-21"
       }
     ]
@@ -248,7 +256,54 @@ const ReleaseVerify = (() => {
     const mod = m.module;
     if (!(mod && typeof mod === 'object' && typeof mod.version === 'string' && typeof mod.url === 'string' && typeof mod.sha256 === 'string' && RE_HEX64.test(mod.sha256) && isInt(mod.size) && mod.size > 0)) throw new Refused('모듈 항목이 올바르지 않아요');
     if (!/^[A-Za-z0-9._+-]+\.jar$/.test(mod.url)) throw new Refused('모듈 주소는 평범한 파일 이름이어야 해요');
+    if ('natives' in m) checkNativesEntry(m.natives, lo);
     return m;
+  }
+  /** `natives`: exactly version, abi, files; the four known platforms only; each file exactly url, size, sha256; loader.min >= 0.3.0. */
+  function checkNativesEntry(n, lo) {
+    const exact = (o, keys) => o !== null && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length === keys.length && keys.every(k => k in o);
+    if (!exact(n, ['version', 'abi', 'files'])) throw new Refused('natives에는 version, abi, files만 있어야 해요');
+    if (!(typeof n.version === 'string' && RE_NATIVE_URL.test(n.version))) throw new Refused('natives 버전이 올바르지 않아요');
+    if (!(isInt(n.abi) && n.abi >= 1)) throw new Refused('natives abi가 올바르지 않아요');
+    const files = n.files;
+    if (!(files !== null && typeof files === 'object' && !Array.isArray(files) && Object.keys(files).length)) throw new Refused('natives에 파일이 없어요');
+    for (const [plat, f] of Object.entries(files)) {
+      if (!PLATFORMS.includes(plat)) throw new Refused(`알 수 없는 natives 플랫폼이에요 (${plat})`);
+      if (!exact(f, ['url', 'size', 'sha256'])) throw new Refused('natives 파일 항목에는 url, size, sha256만 있어야 해요');
+      if (!(typeof f.url === 'string' && RE_NATIVE_URL.test(f.url))) throw new Refused('natives 주소는 평범한 파일 이름이어야 해요');
+      if (!(isInt(f.size) && f.size > 0)) throw new Refused('natives 크기가 올바르지 않아요');
+      if (!(typeof f.sha256 === 'string' && RE_HEX64.test(f.sha256))) throw new Refused('natives sha256이 올바르지 않아요');
+    }
+    if (!lo || vless(lo, NATIVES_LOADER_MIN)) throw new Refused(`natives가 있는 릴리스는 필요한 로더가 ${NATIVES_LOADER_MIN} 이상이어야 해요`);
+  }
+  /** files = {platform: bytes | null}: what was fetched (null = could not be). */
+  async function checkNativeFiles(m, files) {
+    const n = m.natives;
+    if (n === undefined) return '이 릴리스에는 네이티브 파일이 없어요 (로더에 들어 있는 엔진을 써요)';
+    const done = [];
+    for (const plat of PLATFORMS) {
+      if (!(plat in n.files) || !(plat in files)) continue;
+      const f = n.files[plat], b = files[plat];
+      if (b === null || b === undefined) throw new Refused(`${plat} 파일을 받지 못했어요 (${f.url})`);
+      if (b.length !== f.size || hex(await sha256(b)) !== f.sha256) throw new Refused(`${plat} 파일이 manifest와 달라요 (크기나 sha256)`);
+      done.push(plat);
+    }
+    if (!done.length) throw new Refused('확인한 네이티브 파일이 없어요');
+    return `네이티브 ${n.version} (abi ${n.abi}): ${done.join(', ')}의 크기와 sha256이 같아요`;
+  }
+  async function matchNativeFile(m, data) {
+    const n = m.natives;
+    if (n === undefined) throw new Refused('이 릴리스에는 네이티브 파일이 없어요');
+    const h = hex(await sha256(data));
+    const hit = PLATFORMS.filter(p => p in n.files && n.files[p].sha256 === h && n.files[p].size === data.length);
+    if (!hit.length) throw new Refused(`sha256 \`${h}\`이(가) 이 릴리스의 어떤 네이티브 파일과도 달라요`);
+    return `릴리스의 ${hit.join(', ')}와(과) 같은 바이트예요 (${n.files[hit[0]].url})`;
+  }
+  /** Display copy of `natives` when it has the expected shape (the manifest step is what refuses a bad one). */
+  function nativesInfo(m) {
+    const n = m && m.natives;
+    if (!(n && typeof n === 'object' && n.files && typeof n.files === 'object')) return null;
+    return {version: n.version, abi: n.abi, files: Object.fromEntries(Object.entries(n.files).filter(([, f]) => f && typeof f === 'object').map(([p, f]) => [p, {url: f.url, size: f.size, sha256: f.sha256}]))};
   }
   /** module.source when well formed (informational, like the loader), else null. */
   function sourceOf(m) {
@@ -319,7 +374,7 @@ const ReleaseVerify = (() => {
     try {
       const mod = manifest.module;
       info = {seq: manifest.seq, issued: manifest.issued, expires: manifest.expires, version: mod.version, sha256: mod.sha256, size: mod.size,
-        testers: testerCount(manifest), loaderMin: manifest.loader && manifest.loader.min, mc: manifest.mc, source: sourceOf(manifest), revoked: manifest.revoked, notes: manifest.notes};
+        testers: testerCount(manifest), loaderMin: manifest.loader && manifest.loader.min, mc: manifest.mc, source: sourceOf(manifest), revoked: manifest.revoked, notes: manifest.notes, natives: nativesInfo(manifest)};
     } catch (_) { info = {}; }
     await run('proof', async () => {
       if (!manifest) throw new Refused('manifest를 읽을 수 없어요');
@@ -331,6 +386,8 @@ const ReleaseVerify = (() => {
       return `seq ${checked.seq} · ${checked.expires}까지 유효 · 테스터 ${testerCount(checked)}명`;
     });
     await run('module', () => checkModule(checked, o.jar), checked && o.jar ? null : (o.jar ? 'manifest가 거부돼서 건너뛰었어요' : '모듈 파일을 받지 못했어요'));
+    await run('natives', () => checkNativeFiles(checked, o.nativesFiles || {}),
+      checked && (o.nativesFiles || checked.natives === undefined) ? null : (checked ? '받지 않았어요' : 'manifest가 거부돼서 건너뛰었어요'));
     await run('keys', () => checkKeys(pins, o.registry, o.dnsPin), o.registry ? null : (o.onlineFailed ? '공개 키를 읽지 못했어요 (오프라인이거나 막혔어요). 이 페이지에 고정된 키로만 확인했어요' : '요청하지 않았어요'));
     const parsed = checked || manifest;
     await run('source', () => checkSource(parsed, o.sourceTag), o.sourceTag && parsed ? null : '요청하지 않았어요 (온라인 교차 확인을 켜면 확인해요)');
@@ -342,6 +399,7 @@ const ReleaseVerify = (() => {
       steps.push({id: 'build', title: STEP_KO.build, status: build ? 'PASS' : 'FAIL',
         detail: build ? '릴리스와 같은 바이트예요' : `내 파일 sha256 \`${h}\`이(가) 릴리스의 \`${manifest.module.sha256}\`과(와) 달라요`});
     }
+    if (o.localNative) await run('nativefile', () => matchNativeFile(parsed, o.localNative), parsed ? null : 'manifest를 읽을 수 없어요');
     const bad = steps.find(s => s.status === 'FAIL' && KINDS.includes(s.id));
     const kind = bad ? bad.id : 'ok';
     return {verdict: kind === 'ok' ? 'VALID' : 'INVALID', kind, steps, info, buildMatches: build};
@@ -377,7 +435,7 @@ const ReleaseVerify = (() => {
     } catch (e) { return {unreachable: String(e && e.message || e).slice(0, 80)}; }
   }
 
-  return {verify, onlineSource, checkSource, checkLoader, LOADERS, testerHash, checkSignature, checkProof, checkManifest, checkModule, checkKeys, sourceOf, fetchBytes, onlineKeys, Refused, PINS};
+  return {verify, PLATFORMS, checkNativesEntry, checkNativeFiles, matchNativeFile, onlineSource, checkSource, checkLoader, LOADERS, testerHash, checkSignature, checkProof, checkManifest, checkModule, checkKeys, sourceOf, fetchBytes, onlineKeys, Refused, PINS};
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = ReleaseVerify;
@@ -392,7 +450,15 @@ if (typeof document !== 'undefined' && document.getElementById('release-form')) 
       VALID: '릴리스 자체는 모든 확인을 통과했어요. 소유자의 YubiKey로 서명됐고, 공개 감사 기록에 남았고, 모듈 파일이 서명된 값과 같아요. (아래에 내 파일 확인이 있으면 그 결과도 같이 보세요.)',
       INVALID: '실패한 단계가 있어요. 아래에서 첫 실패를 보세요. 이 릴리스를 믿으면 안 돼요.',
     };
-    let busy = false, again = false, localJar = null, loaderJar = null;
+    let busy = false, again = false, localJar = null, loaderJar = null, localNative = null;
+    /** The platforms this visitor's PC could run (macOS: both, the browser cannot tell the chip); everything when unknown. */
+    function myPlatforms() {
+      const ua = (navigator.userAgentData && navigator.userAgentData.platform || navigator.platform || '') + ' ' + (navigator.userAgent || '');
+      if (/win/i.test(ua) && !/darwin/i.test(ua)) return ['windows-x86_64'];
+      if (/mac/i.test(ua)) return ['macos-aarch64', 'macos-x86_64'];
+      if (/linux|x11/i.test(ua) && !/android/i.test(ua)) return ['linux-x86_64'];
+      return ReleaseVerify.PLATFORMS;
+    }
 
     /** Text with `code` spans (ids and hashes) as nodes: the release text is never parsed as HTML. */
     function rich(tag, text, cls) {
@@ -410,7 +476,7 @@ if (typeof document !== 'undefined' && document.getElementById('release-form')) 
       $('result').hidden = false;
       const v = $('verdict');
       v.replaceChildren();
-      const own = rep.steps.some(s => s.status === 'FAIL' && (s.id === 'loader' || s.id === 'build'));
+      const own = rep.steps.some(s => s.status === 'FAIL' && (s.id === 'loader' || s.id === 'build' || s.id === 'nativefile'));
       v.className = 'verdict ' + (rep.verdict === 'VALID' && !own ? 'ok' : 'bad');
       v.append(el('strong', rep.verdict === 'VALID' ? '유효 (VALID)' : '무효 (INVALID)'), el('span', SAYS[rep.verdict]));
       if (rep.verdict === 'VALID' && own) v.append(el('span', '내가 고른 파일 중 실패한 것이 있어요. 아래 단계를 보세요.'));
@@ -438,6 +504,10 @@ if (typeof document !== 'undefined' && document.getElementById('release-form')) 
         else addRow(list, '철회된 순번', '없어요');
         if (i.notes && i.notes.length) for (const n of i.notes) addRow(list, '릴리스 노트', String(n));
         else addRow(list, '릴리스 노트', '없어요');
+        if (i.natives) {
+          addRow(list, '네이티브 엔진', `${i.natives.version} · abi ${i.natives.abi}`);
+          for (const [plat, f] of Object.entries(i.natives.files)) addRow(list, '  ' + plat, `${f.size.toLocaleString('ko-KR')}바이트 · ${f.sha256} · ${f.url}`);
+        } else addRow(list, '네이티브 엔진', '이 릴리스에는 없어요 (로더에 들어 있는 엔진을 써요)');
         if (i.source) {
           addRow(list, '소스 저장소', i.source.repo, i.source.repo);
           addRow(list, '소스 커밋', i.source.commit, `${i.source.repo}/commit/${i.source.commit}`);
@@ -458,7 +528,15 @@ if (typeof document !== 'undefined' && document.getElementById('release-form')) 
           manifest = JSON.parse(new TextDecoder().decode(raw));
         } catch (e) { throw new Error('릴리스 파일을 받지 못했어요 (' + e.message + ')'); }
         try { jar = await ReleaseVerify.fetchBytes(base + manifest.module.url); } catch (_) { jar = null; }
-        const o = {jar, localJar, loaderJar, uuid: $('uuid').value.trim() || null};
+        const o = {jar, localJar, loaderJar, localNative, uuid: $('uuid').value.trim() || null};
+        if (manifest.natives && manifest.natives.files && typeof manifest.natives.files === 'object') {
+          // my platform only by default (a few MB); the box fetches all four. A listed file that cannot be fetched is a failure, not a skip.
+          const want = $('natives-all').checked ? ReleaseVerify.PLATFORMS : myPlatforms();
+          o.nativesFiles = {};
+          await Promise.all(Object.entries(manifest.natives.files).filter(([p]) => want.includes(p)).map(async ([p, f]) => {
+            try { o.nativesFiles[p] = await ReleaseVerify.fetchBytes(base + f.url); } catch (_) { o.nativesFiles[p] = null; }
+          }));
+        }
         if ($('online').checked) {
           try { Object.assign(o, await ReleaseVerify.onlineKeys()); }
           catch (e) { o.onlineFailed = true; Site.toast('공개 키를 가져오지 못해서 키 교차 확인은 건너뛰었어요.', 'bad'); }
@@ -487,6 +565,8 @@ if (typeof document !== 'undefined' && document.getElementById('release-form')) 
     });
     pickFile($('local'), 'picked', v => { localJar = v; });
     pickFile($('loader'), 'picked-loader', v => { loaderJar = v; });
+    pickFile($('native'), 'picked-native', v => { localNative = v; });
+    $('natives-all').addEventListener('change', run);
     run();
   })();
 }

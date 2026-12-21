@@ -109,6 +109,9 @@ public interface AudioHost {
 
         boolean isOpen();
 
+        /** Opens the sound device again (the system default may have changed, or the line is wedged); the engine that is attached keeps playing on the new one. Loader 0.3.0; older loaders throw a LinkageError. */
+        void reopen() throws IOException;
+
         /** Makes {@code mixer} the one the device thread renders; it starts at the next block. */
         void attach(Mixer mixer);
 

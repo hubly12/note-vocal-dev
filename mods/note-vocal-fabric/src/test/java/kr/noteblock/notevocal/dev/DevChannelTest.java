@@ -2,6 +2,7 @@ package kr.noteblock.notevocal.dev;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -32,6 +33,7 @@ class DevChannelTest {
     Map<String, byte[]> files = new HashMap<>();   // the "config folder" the modules write to
     List<String> toasts = new ArrayList<>(), events = new ArrayList<>();
     ScopedHost active;
+    FakeNatives natives = new FakeNatives();
     String player = TestRelease.PLAYER;
     DevChannel channel;
     ModuleRunner runner;
@@ -41,6 +43,32 @@ class DevChannelTest {
     void setUp() throws Exception {
         keys = new TestRelease();
         build();
+    }
+
+    /** The loader's native control, faked: records the swaps and fails when told to. */
+    static final class FakeNatives implements kr.noteblock.notevocal.platform.NativeControl {
+        final List<String> calls = new ArrayList<>();
+        String failWith;
+        boolean builtIn = true;
+        final List<Boolean> moduleRunningDuringSwap = new ArrayList<>();
+        java.util.function.Supplier<Boolean> running = () -> false;
+
+        public String swapTo(Path file) {
+            moduleRunningDuringSwap.add(running.get());
+            calls.add("swap " + file.getFileName());
+            if (failWith != null) return failWith;
+            builtIn = false;
+            return null;
+        }
+
+        public void useBuiltIn() {
+            calls.add("builtin");
+            builtIn = true;
+        }
+
+        public boolean builtInInUse() {
+            return builtIn;
+        }
     }
 
     void build() {
@@ -71,6 +99,9 @@ class DevChannelTest {
             if (b.length > max) throw new IOException("too large");
             return b;
         }, keys.pins(), () -> new DevChannel.ClientInfo("26.3", "0.1.0", player), now::get, runner, toasts::add, events::add);
+        channel.setNativeControl(natives);
+        natives.running = () -> runner.running() != null;
+        channel.checkOnChoice = false;
     }
 
     /** A restart of the game: new objects over the same state folder. */
@@ -94,6 +125,7 @@ class DevChannelTest {
         origin.put("manifest.json.sig", f.signature().getBytes(StandardCharsets.UTF_8));
         origin.put("manifest.proof.json", f.proof());
         origin.put("notevocal-module-" + s.version + ".jar", s.jar);
+        if (s.nativeBytes != null) origin.put("note_vocal-" + s.nativeVersion + ".bin", s.nativeBytes);
     }
 
     String log() {
@@ -523,6 +555,139 @@ class DevChannelTest {
         assertNull(runner.running());
         assertTrue(channel.status().contains("시작되지 않았어요") && channel.status().contains("device busy"), channel.status());
         assertTrue(channel.lastStartError().contains("device busy"), channel.lastStartError());
+    }
+
+    private byte[] moduleJar;
+
+    private TestRelease.Spec withNative(int seq, byte[] nativeBytes) {
+        TestRelease.Spec s = spec(seq, "0.5.0-dev.1", moduleJar);
+        s.nativeBytes = nativeBytes;
+        return s;
+    }
+
+    private void installNative(int seq, byte[] nativeBytes) throws Exception {
+        moduleJar = TestModules.module("0.5.0-dev.1", "ok");
+        install(1, "0.5.0-dev.1", moduleJar);
+        channel.setNativesChoice(1);
+        publish(withNative(seq, nativeBytes));
+        channel.poll(); // the module is the same; only the native is new
+        channel.tick();
+    }
+
+    @Test
+    void aSignedNativeIsFetchedVerifiedSwappedInWithTheModuleStoppedAndRememberedAcrossARestart() throws Exception {
+        byte[] bytes = {9, 8, 7, 6};
+        installNative(2, bytes);
+        assertEquals(List.of("swap " + Release.sha256(bytes) + "." + kr.noteblock.notevocal.audio.NativeLoader.libraryExtension()), natives.calls);
+        assertEquals(List.of(false), natives.moduleRunningDuringSwap, "the module is stopped while the library is replaced");
+        assertNotNull(runner.running(), "and started again afterwards");
+        assertEquals("0.1.1", channel.nativeFacts().version());
+        assertEquals(Release.sha256(bytes), channel.nativeFacts().sha256());
+        assertTrue(toasts.stream().anyMatch(x -> x.contains("노래 엔진 0.1.1")), toasts.toString());
+        channel.stopping(); // the game closes in order
+        natives.calls.clear();
+        restart();
+        assertEquals(1, natives.calls.size(), "the stored native comes back at launch");
+        assertEquals("0.1.1", channel.nativeFacts().version());
+    }
+
+    @Test
+    void aNativeInsideWhichTheGameEndedDuringItsFirstMinuteIsNotLoadedAgain() throws Exception {
+        byte[] bytes = {2, 4, 6};
+        installNative(2, bytes);
+        natives.calls.clear();
+        restart(); // no stopping(): the game died inside the native (a crash cannot be caught)
+        assertTrue(natives.calls.isEmpty(), "not loaded again");
+        assertEquals("", channel.nativeFacts().sha256());
+        assertTrue(channel.state().badNative.contains(Release.sha256(bytes)));
+    }
+
+    @Test
+    void aNativeThatRanForAMinuteIsTrustedAtTheNextLaunchEvenWithoutAnOrderlyExit() throws Exception {
+        installNative(2, new byte[] {1, 1, 2});
+        now.addAndGet(61_000);
+        channel.tick();
+        natives.calls.clear();
+        restart();
+        assertEquals(1, natives.calls.size());
+    }
+
+    private void refusedNative(java.util.function.Consumer<TestRelease.Spec> mutate, String reason) throws Exception {
+        moduleJar = TestModules.module("0.5.0-dev.1", "ok");
+        install(1, "0.5.0-dev.1", moduleJar);
+        channel.setNativesChoice(1);
+        TestRelease.Spec s = withNative(2, new byte[] {1, 2, 3});
+        mutate.accept(s);
+        publish(s);
+        Refusal r = assertThrows(Refusal.class, channel::poll);
+        channel.tick();
+        assertTrue(natives.calls.isEmpty(), natives.calls.toString());
+        assertEquals("", channel.nativeFacts().sha256());
+        assertEquals(1, channel.state().lastSeq, "the refused release is not accepted");
+        assertTrue(Reasons.korean(r).contains(reason), Reasons.korean(r));
+    }
+
+    @Test
+    void aNativeWithAWrongHashIsNeverUsed() throws Exception {
+        refusedNative(s -> s.nativeSha = "ab".repeat(32), "서명된 목록과 달라서");
+    }
+
+    @Test
+    void aNativeWithAWrongSizeIsNeverUsed() throws Exception {
+        refusedNative(s -> s.nativeSize = 8, "서명된 목록과 달라서");
+    }
+
+    @Test
+    void aNativeOfAnotherAbiAsksForANewerLoader() throws Exception {
+        refusedNative(s -> s.nativeAbi = 2, "새 로더");
+    }
+
+    @Test
+    void withoutTheChoiceOrAfterDecliningTheEngineInsideTheLoaderStays() throws Exception {
+        byte[] bytes = {5, 5, 5};
+        moduleJar = TestModules.module("0.5.0-dev.1", "ok");
+        install(1, "0.5.0-dev.1", moduleJar);
+        publish(withNative(2, bytes));
+        channel.poll();
+        channel.tick();
+        assertTrue(channel.nativesAskPending(), "the player is asked first");
+        assertTrue(natives.calls.isEmpty());
+        channel.setNativesChoice(2);
+        assertFalse(channel.nativesAskPending());
+        assertFalse(origin.isEmpty());
+        channel.tick();
+        assertTrue(natives.calls.isEmpty(), "declined: nothing is swapped");
+        assertNotNull(runner.running(), "modules run on the built-in engine");
+        assertEquals(2, channel.nativeFacts().choice());
+    }
+
+    @Test
+    void aNativeThatFailsItsSelfTestIsDroppedAndNotTriedAgainAndTheModuleKeepsRunning() throws Exception {
+        natives.failWith = "render produced a non-finite sample";
+        byte[] bytes = {4, 4, 4, 4};
+        installNative(2, bytes);
+        assertEquals(1, natives.calls.size());
+        assertNotNull(runner.running(), "the module runs on the engine that was in use");
+        assertEquals("", channel.nativeFacts().sha256());
+        assertTrue(channel.state().badNative.contains(Release.sha256(bytes)));
+        assertTrue(channel.status().contains("non-finite"), channel.status());
+        // the same release read again does not try the bad native a second time
+        natives.failWith = null;
+        publish(withNative(3, bytes));
+        channel.poll();
+        channel.tick();
+        assertEquals(1, natives.calls.size());
+    }
+
+    @Test
+    void decliningLaterGoesBackToTheBuiltInEngine() throws Exception {
+        installNative(2, new byte[] {3, 3, 3});
+        assertFalse(natives.builtIn);
+        channel.setNativesChoice(2);
+        channel.tick();
+        assertTrue(natives.builtIn);
+        assertEquals("", channel.nativeFacts().sha256());
+        assertNotNull(runner.running());
     }
 
     @Test

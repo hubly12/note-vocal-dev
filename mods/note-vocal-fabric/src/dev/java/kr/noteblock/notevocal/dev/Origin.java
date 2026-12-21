@@ -40,6 +40,10 @@ final class Origin {
     static void event(String line) {
     }
 
+    /** Nothing in the loader that ships (the test build answers the native question from a property). */
+    static void configure(DevChannel channel) {
+    }
+
     /** Every client tick: nothing in the loader that ships (the test build opens its screens here for a screenshot). */
     static void tick(net.minecraft.client.Minecraft mc) {
     }

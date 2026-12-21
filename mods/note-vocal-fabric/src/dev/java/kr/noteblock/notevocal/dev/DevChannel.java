@@ -13,6 +13,8 @@ import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import kr.noteblock.notevocal.api.ModuleHost;
+import kr.noteblock.notevocal.audio.NativeLoader;
+import kr.noteblock.notevocal.platform.NativeControl;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -84,6 +86,7 @@ public final class DevChannel implements ModuleHost.DevPanel {
                 status = "동의 전";
                 return;
             }
+            startNativeAtLaunch();
             DevState.Slot staged = state.staged, current = state.current;
             if (staged != null && tryStart(staged, true, Map.of())) {
                 state.previous = current;
@@ -97,6 +100,42 @@ public final class DevChannel implements ModuleHost.DevPanel {
             if (current != null) status = "저장된 모듈을 쓸 수 없어요: " + status;
             else if (status.isEmpty()) status = "받은 모듈이 아직 없어요";
             save();
+        }
+    }
+
+    /** The stored native comes back at launch, checked against its hash again; if it is gone, changed or does not load the engine inside the loader stays. */
+    private void startNativeAtLaunch() {
+        DevState.Slot n = state.currentNative;
+        if (n == null) return;
+        if (n.sha256.equals(state.nativeTrial)) {
+            // the last game ended inside this native's first minute without closing properly: do not load it again
+            state.badNative.add(n.sha256);
+            state.currentNative = null;
+            state.nativeTrial = "";
+            status = "전에 받은 소리 엔진이 게임을 멈추게 한 것 같아서 쓰지 않아요";
+            event("native dropped: the last game ended during its trial " + n.sha256);
+            save();
+            return;
+        }
+        state.nativeTrial = n.sha256;
+        trialSinceMs = clock.getAsLong();
+        save();
+        NativeControl control = nativeControl;
+        String err = control == null ? "no native control" : state.nativesChoice != 1 ? "native updates are off" : null;
+        if (err == null) {
+            try {
+                byte[] bytes = Files.readAllBytes(nativeFile(dir, n.sha256));
+                err = Release.sha256(bytes).equals(n.sha256) ? control.swapTo(nativeFile(dir, n.sha256)) : "the stored native changed on disk";
+            } catch (IOException e) {
+                err = "the stored native cannot be read: " + e.getMessage();
+            }
+        }
+        if (err != null) {
+            if (state.nativesChoice == 1) state.badNative.add(n.sha256);
+            state.currentNative = null;
+            event("native not started: " + err);
+        } else {
+            event("native started " + n.version + " " + n.sha256);
         }
     }
 
@@ -214,13 +253,14 @@ public final class DevChannel implements ModuleHost.DevPanel {
         String sha = Release.sha256(manifest);
         int lastSeq;
         synchronized (lock) {
-            if (sha.equals(state.lastManifestSha)) {
+            if (sha.equals(state.lastManifestSha) && !reprocess) {
                 // "up to date" only when something runs or waits: a release that was accepted but did not start is not up to date
                 if (runner.running() == null && state.staged == null) status = "받은 릴리스는 있는데 모듈이 돌고 있지 않아요" + (lastStartError.isEmpty() ? "" : " (" + lastStartError + ")");
                 else if (!status.startsWith("새 버전")) status = "최신";
                 return false;
             }
-            lastSeq = state.lastSeq;
+            lastSeq = reprocess ? state.lastSeq - 1 : state.lastSeq; // the same release read again (the native choice changed)
+            reprocess = false;
         }
         byte[] sig = fetcher.get(CHANNEL_FILES.get(1), MAX_SIG), proof = fetcher.get(CHANNEL_FILES.get(2), MAX_PROOF);
         ClientInfo c = info.get();
@@ -244,6 +284,7 @@ public final class DevChannel implements ModuleHost.DevPanel {
         if (!Files.exists(file)) Files.write(file, jar);
         Path rel = DevState.release(dir, m.seq(), "manifest.json").getParent();
         Files.createDirectories(rel);
+        DevState.Slot nativeSlot = fetchNative(m);
         Files.write(rel.resolve("manifest.json"), manifest);
         Files.write(rel.resolve("manifest.json.sig"), sig);
         Files.write(rel.resolve("manifest.proof.json"), proof);
@@ -253,6 +294,7 @@ public final class DevChannel implements ModuleHost.DevPanel {
             state.lastManifestSha = sha;
             for (int r : m.revoked()) if (!state.revoked.contains(r)) state.revoked.add(r);
             state.last = new DevState.Slot(m.seq(), m.module().version(), m.module().sha256());
+            if (nativeSlot != null) state.stagedNative = nativeSlot;
             DevState.Slot cur = state.current;
             if (cur != null && cur.sha256.equals(m.module().sha256())) {
                 cur.seq = m.seq(); // the same module re-issued (a revoke of older seqs, a new expiry): nothing to switch
@@ -275,6 +317,156 @@ public final class DevChannel implements ModuleHost.DevPanel {
         return true;
     }
 
+    // ----- the signed native engine
+
+    private volatile NativeControl nativeControl;
+    private volatile boolean nativesAsk, reprocess, revertRequested;
+    /** Taking native updates looks at the channel at once (the tests turn this off to stay deterministic). */
+    volatile boolean checkOnChoice = true;
+
+    /** Lets the channel swap the native engine (null: no native updates). */
+    public void setNativeControl(NativeControl control) {
+        this.nativeControl = control;
+    }
+
+    static Path nativeFile(Path dir, String sha) {
+        return dir.resolve("natives").resolve(sha + "." + NativeLoader.libraryExtension());
+    }
+
+    /**
+     * The release carries a native for this platform and the player takes native updates: fetches it, checks size and SHA-256 against the signed manifest and stores
+     * it under its hash. Returns the slot to stage, or null (no native, already in use, failed before, or not wanted: when the player has not been asked it is
+     * remembered so the consent screen opens).
+     */
+    private DevState.Slot fetchNative(Manifest m) throws Refusal, IOException {
+        if (m.natives() == null || nativeControl == null) return null;
+        String key = NativeLoader.platformKey();
+        Manifest.NativeFile nf = key == null ? null : m.natives().files().get(key);
+        if (nf == null) return null;
+        int choice;
+        synchronized (lock) {
+            choice = state.nativesChoice;
+            if (choice == 0) nativesAsk = true;
+            if (choice != 1 || state.badNative.contains(nf.sha256()) || state.currentNative != null && state.currentNative.sha256.equals(nf.sha256())) return null;
+        }
+        Path file = nativeFile(dir, nf.sha256());
+        byte[] bytes = Files.exists(file) && Files.size(file) == nf.size() ? Files.readAllBytes(file) : fetcher.get(nf.url(), (int) nf.size());
+        if (bytes.length != nf.size() || !Release.sha256(bytes).equals(nf.sha256())) throw new Refusal(Refusal.Stage.MODULE, "the native file does not match the signed manifest");
+        Files.createDirectories(file.getParent());
+        if (!Files.exists(file) || Files.size(file) != bytes.length) Files.write(file, bytes);
+        return new DevState.Slot(m.seq(), m.natives().version(), nf.sha256());
+    }
+
+    /** True while a release with a native is waiting for the player's yes or no. */
+    public boolean nativesAskPending() {
+        synchronized (lock) {
+            return nativesAsk && state.nativesChoice == 0;
+        }
+    }
+
+    /** The answer to the native consent question; yes reads the release again to get the native, no goes back to the engine inside the loader. */
+    public void setNativesChoice(int choice) {
+        synchronized (lock) {
+            state.nativesChoice = choice;
+            nativesAsk = false;
+            if (choice == 1) reprocess = true;
+            else {
+                state.stagedNative = null;
+                if (state.currentNative != null) revertRequested = true;
+            }
+            save();
+        }
+        if (choice == 1 && consent() && checkOnChoice) checkNow();
+    }
+
+    @Override
+    public void setNatives(boolean on) {
+        setNativesChoice(on ? 1 : 2);
+    }
+
+    @Override
+    public ModuleHost.NativeFacts nativeFacts() {
+        synchronized (lock) {
+            DevState.Slot n = state.currentNative;
+            return new ModuleHost.NativeFacts(n == null ? "" : n.version, n == null ? "" : n.sha256, state.nativesChoice);
+        }
+    }
+
+    /** Client thread: swaps the staged native in. The module is stopped first (its voices fade out and go back to the pool) and started again after the swap. */
+    private void applyNative() {
+        synchronized (lock) {
+            DevState.Slot target = state.stagedNative;
+            NativeControl control = nativeControl;
+            if (target == null || control == null) return;
+            state.stagedNative = null;
+            Map<String, byte[]> snapshot = runner.stop();
+            String err;
+            state.nativeTrial = target.sha256;
+            trialSinceMs = clock.getAsLong();
+            save();
+            try {
+                byte[] bytes = Files.readAllBytes(nativeFile(dir, target.sha256));
+                err = Release.sha256(bytes).equals(target.sha256) ? control.swapTo(nativeFile(dir, target.sha256)) : "the stored native changed on disk";
+            } catch (IOException e) {
+                err = "the stored native cannot be read: " + e.getMessage();
+            }
+            if (err != null) state.nativeTrial = "";
+            if (err == null) {
+                state.currentNative = target;
+                toast.accept("노래 엔진 " + target.version + " 적용됨");
+                event("native applied " + target.version + " " + target.sha256);
+            } else {
+                state.badNative.add(target.sha256);
+                status = "새 소리 엔진을 쓸 수 없어서 전의 엔진을 써요: " + err;
+                toast.accept("새 소리 엔진을 쓸 수 없어서 전의 엔진을 써요");
+                event("native refused " + target.sha256 + ": " + err);
+            }
+            restartAfterNative(snapshot);
+            if (err != null) status = "새 소리 엔진을 쓸 수 없어서 전의 엔진을 써요: " + err;
+            save();
+        }
+    }
+
+    /** The player declined native updates: back to the engine inside the loader. */
+    private void revertNative() {
+        synchronized (lock) {
+            NativeControl control = nativeControl;
+            if (control == null || state.currentNative == null) return;
+            Map<String, byte[]> snapshot = runner.stop();
+            control.useBuiltIn();
+            event("native reverted to the built-in one from " + state.currentNative.sha256);
+            state.currentNative = null;
+            restartAfterNative(snapshot);
+            save();
+        }
+    }
+
+    private void restartAfterNative(Map<String, byte[]> snapshot) {
+        DevState.Slot cur = state.current;
+        if (cur == null || tryStart(cur, false, snapshot)) return;
+        // the module does not start on the new engine: the old engine is the safer one
+        NativeControl control = nativeControl;
+        if (control != null && state.currentNative != null) {
+            state.badNative.add(state.currentNative.sha256);
+            control.useBuiltIn();
+            event("native dropped, the module did not start on it: " + state.currentNative.sha256);
+            state.currentNative = null;
+            tryStart(cur, false, snapshot);
+        }
+    }
+
+    private long trialSinceMs;
+
+    /** The game is closing in order: the native in trial did not crash. */
+    public void stopping() {
+        synchronized (lock) {
+            if (!state.nativeTrial.isEmpty()) {
+                state.nativeTrial = "";
+                save();
+            }
+        }
+    }
+
     private boolean stagedNeedsRestart;
     /** The staged module the player was told about (this session). */
     private String noticedSha = "";
@@ -286,6 +478,16 @@ public final class DevChannel implements ModuleHost.DevPanel {
         if (runner.failing()) {
             failedRunning("it threw more than " + ModuleRunner.MAX_ERRORS + " errors within a minute");
             return;
+        }
+        if (!state.nativeTrial.isEmpty() && trialSinceMs > 0 && clock.getAsLong() - trialSinceMs > 60_000 && runner.running() != null) {
+            synchronized (lock) {
+                state.nativeTrial = "";
+                save();
+            }
+        }
+        if (revertRequested) {
+            revertRequested = false;
+            revertNative();
         }
         if (retryRequested) {
             retryRequested = false;
@@ -302,6 +504,13 @@ public final class DevChannel implements ModuleHost.DevPanel {
             }
         }
         if (want) apply();
+        else {
+            boolean nativeReady;
+            synchronized (lock) {
+                nativeReady = state.stagedNative != null && state.staged == null && state.nativesChoice == 1;
+            }
+            if (nativeReady) applyNative();
+        }
     }
 
     /** Switches to the staged module. A failed start falls back to the one that was running. */

@@ -56,6 +56,17 @@ public final class Clip {
         return vowel;
     }
 
+    private int silent = -1;
+
+    /** How many samples at the start are silent (under about -50 dB): what 빠른 시작 may skip without touching the sound. */
+    public int silentLead() {
+        if (silent >= 0) return silent;
+        int n = 0;
+        while (n < pcm.length && Math.abs(pcm[n]) < 100) n++;
+        silent = n;
+        return n;
+    }
+
     public static short[] toPcm(float[] samples, int count) {
         short[] out = new short[count];
         for (int i = 0; i < count; i++) {

@@ -107,6 +107,12 @@ final class TestRelease {
         String source;
         boolean unknownFields;
         KeyPair signWith;
+        /** The signed native of this platform: its bytes (null: the release has no natives), and what the manifest says about them (a wrong value is a test of the refusal). */
+        byte[] nativeBytes;
+        String nativeVersion = "0.1.1";
+        int nativeAbi = 1;
+        long nativeSize = -1;
+        String nativeSha;
     }
 
     enum Allow { PLAIN, HASHED, BOTH, NEITHER }
@@ -148,6 +154,17 @@ final class TestRelease {
             m.add("futureObject", extra);
         }
         m.add("module", mod);
+        if (s.nativeBytes != null) {
+            JsonObject n = new JsonObject(), files = new JsonObject(), f = new JsonObject();
+            n.addProperty("version", s.nativeVersion);
+            n.addProperty("abi", s.nativeAbi);
+            f.addProperty("url", "note_vocal-" + s.nativeVersion + ".bin");
+            f.addProperty("size", s.nativeSize >= 0 ? s.nativeSize : s.nativeBytes.length);
+            f.addProperty("sha256", s.nativeSha != null ? s.nativeSha : Release.sha256(s.nativeBytes));
+            files.add(kr.noteblock.notevocal.audio.NativeLoader.platformKey(), f);
+            n.add("files", files);
+            m.add("natives", n);
+        }
         if (s.form == Allow.PLAIN || s.form == Allow.BOTH) m.add("allow", array(s.allow));
         if (s.form == Allow.HASHED || s.form == Allow.BOTH) m.add("allow_hashed", hashedList(s.allow, s.salt, s.hashSalt));
         JsonArray rev = new JsonArray();

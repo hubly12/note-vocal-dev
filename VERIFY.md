@@ -123,6 +123,25 @@ sha256sum notevocal-module-*.jar; jq -r .module.sha256 manifest.json      # 같�
 stat -c %s notevocal-module-*.jar; jq -r .module.size manifest.json       # 같아야 해요
 ```
 
+## 4-2. 네이티브 파일 (manifest에 `natives`가 있을 때, 로더 0.3.0부터)
+
+서명된 manifest에 `natives`가 있으면 그 릴리스는 소리 엔진(네이티브 바이너리)도 함께 바꿔요. 이 항목도 서명과 감사 기록이 감싸므로, 파일마다 크기와 SHA-256이 manifest에 박혀 있어요:
+`natives = {"version": "...", "abi": 1, "files": {"windows-x86_64" | "linux-x86_64" | "macos-aarch64" | "macos-x86_64": {"url": "<파일 이름>", "size": n, "sha256": "<16진수>"}}}`.
+네 플랫폼 키만 허용되고(그 밖의 키, `abi` 없음, 경로가 든 `url`은 거부), `natives`가 있는 릴리스는 `loader.min`이 0.3.0 이상이어야 해요(그보다 낮으면 거부).
+
+```sh
+jq '.natives' manifest.json
+for P in $(jq -r '.natives.files | keys[]' manifest.json); do
+  F=$(jq -r ".natives.files[\"$P\"].url" manifest.json); curl -fsSO $B/$F
+  echo "$P  $(sha256sum $F | cut -d' ' -f1)  $(stat -c %s $F)"; jq -r ".natives.files[\"$P\"] | \"      manifest: \(.sha256)  \(.size)\"" manifest.json    # 같아야 해요
+done
+```
+
+`verify_release.py`는 기본으로 목록의 모든 플랫폼 파일을 받아 확인해요(`--native-platform windows-x86_64`처럼 하나만 고를 수도 있고, `--native-file <내 파일>`은 내가 가진 파일이 어느 플랫폼 항목과 같은 바이트인지 알려 줘요).
+브라우저 페이지는 기본으로 내 플랫폼의 파일만 받고(상자를 켜면 네 개 모두), "내가 가진 네이티브 파일"로 같은 비교를 해요.
+
+**네이티브는 모듈과 달라요.** 소스가 비공개라서 이 저장소의 소스로 **다시 빌드해 비교할 수 없고**, 로더가 모듈에 하는 바이트코드 검사도 **받지 않아요**. 확인할 수 있는 것은 "소유자가 서명한 바로 그 바이트"라는 사실뿐이에요. 그래서 테스터는 모듈 동의와 **별도로** 네이티브를 받겠다고 동의해야 하고, 거절하면 로더에 든 내장 엔진을 그대로 써요.
+
 ## 5. 소스와 같은지 (태그 확인과 재현 빌드)
 
 `manifest.json`의 `module.source`가 이 저장소와 커밋을 가리켜요. 먼저 그 커밋이 공개 저장소의 모듈 태그와 같은지 봐요:
@@ -152,4 +171,4 @@ jq -r .loader.min manifest.json                               # 내 로더 버�
 ## 이 확인이 말해 주는 것과 아닌 것
 
 - 말해 줘요: 소유자의 YubiKey가 서명했고, 서명 사실이 되돌릴 수 없는 공개 기록에 남았고, 받은 파일이 서명된 값과 같고, 소스와 같은 바이트예요.
-- 말해 주지 않아요: 소스가 안전하다는 것. 코드는 읽고 판단하세요. 모듈은 게임 안에서 파일·네트워크·프로세스를 쓸 수 없도록 로더가 바이트코드를 검사하지만(README), 네이티브 소리 엔진은 바이너리로만 들어 있어요(`natives/`).
+- 말해 주지 않아요: 소스가 안전하다는 것. 코드는 읽고 판단하세요. 모듈은 게임 안에서 파일·네트워크·프로세스를 쓸 수 없도록 로더가 바이트코드를 검사하지만(README), 네이티브 소리 엔진은 바이너리로만 들어 있어요(`natives/`와 서명된 릴리스의 `natives`: 다시 빌드할 수 없고 바이트코드 검사도 없어요, 4-2).

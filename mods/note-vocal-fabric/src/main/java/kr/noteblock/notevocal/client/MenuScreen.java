@@ -85,7 +85,15 @@ public final class MenuScreen extends VScreen {
             button(x, y, 126, "닫기", this::onClose);
             button(x + 134, y, 126, "공개 정보", "개발 채널이 무엇에 연결하고 무엇을 보내는지, 지금 어떤 모듈이 도는지", () ->
                 Minecraft.getInstance().gui.setScreen(new PublicInfoScreen(this, dev)));
-            y += 28;
+            var nat = PublicInfo.nativeFacts(dev);
+            if (nat != null) {
+                y += 26;
+                button(x, y, w, nat.choice() == 1 ? "네이티브 엔진 업데이트: 받는 중 (누르면 끔)" : "네이티브 엔진 업데이트: " + (nat.choice() == 2 ? "받지 않음" : "아직 안 정함") + " (누르면 켬)", () -> {
+                    dev.setNatives(nat.choice() != 1);
+                    rebuildWidgets();
+                });
+            }
+            y += nat != null ? 24 : 28;
             centered(y, dev.statusLine());
             y += 14;
             button(x, y, 84, dev.autoApply() ? "자동 적용: 켜짐" : "자동 적용: 꺼짐", () -> {

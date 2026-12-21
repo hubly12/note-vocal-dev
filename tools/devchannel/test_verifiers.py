@@ -19,12 +19,19 @@ sys.path.insert(0, str(HERE))
 import verify_release as vr  # noqa: E402
 
 VECTORS = json.loads((HERE / "test-vectors" / "devchannel.json").read_text(encoding="utf-8"))
+NATIVES = json.loads((HERE / "test-vectors" / "devchannel-natives.json").read_text(encoding="utf-8"))
 NODE = shutil.which("node")
 
 
-def run_py(c, use_lib):
-    return vr.verify(c["manifest"].encode(), c["sig"], c["proof"].encode(), VECTORS["pins"], now=c["now"], jar=base64.b64decode(c["jar_b64"]),
-                     uuid=c["player_uuid"], mc=c["mc"], loader=c["loader_version"], last_seq=c["last_seq"], use_lib=use_lib)["kind"]
+def natives_of(c):
+    nb = c.get("natives_b64")
+    return None if nb is None else {p: (None if b is None else base64.b64decode(b)) for p, b in nb.items()}
+
+
+def run_py(c, use_lib, pins=None):
+    return vr.verify(c["manifest"].encode(), c["sig"], c["proof"].encode(), pins or VECTORS["pins"], now=c["now"], jar=base64.b64decode(c["jar_b64"]),
+                     uuid=c["player_uuid"], mc=c["mc"], loader=c["loader_version"], last_seq=c["last_seq"], use_lib=use_lib,
+                     natives_files=natives_of(c))["kind"]
 
 
 def run_js(cases, pins, mode, loaders=None):
@@ -50,6 +57,50 @@ class Vectors(unittest.TestCase):
             for c in VECTORS["cases"]:
                 with self.subTest(c["name"], mode=mode):
                     self.assertEqual(got[c["name"]]["kind"], c["expect"])
+
+
+class NativesVectors(unittest.TestCase):
+    """Releases with `natives`: valid, a wrong hash or size, a missing file, an extra platform key, a missing abi, a loader floor below 0.3.0."""
+
+    def test_both_verifiers_agree_on_every_natives_case(self):
+        cases = NATIVES["cases"]
+        self.assertEqual({c["expect"] for c in cases}, {"ok", "natives", "manifest"})
+        for use_lib in (True, False):
+            for c in cases:
+                with self.subTest(c["name"], lib=use_lib):
+                    self.assertEqual(run_py(c, use_lib, NATIVES["pins"]), c["expect"])
+        if NODE:
+            for mode in ("webcrypto", "js"):
+                got = run_js(cases, NATIVES["pins"], mode)
+                for c in cases:
+                    with self.subTest(c["name"], mode=mode):
+                        self.assertEqual(got[c["name"]]["kind"], c["expect"])
+
+    def test_dropped_native_file_is_matched_to_its_platform_entry(self):
+        c = next(x for x in NATIVES["cases"] if x["name"] == "ok_natives")
+        m = json.loads(c["manifest"])
+        files = natives_of(c)
+        self.assertIn("linux-x86_64", vr.match_native_file(m, files["linux-x86_64"]))
+        with self.assertRaises(vr.Refused):
+            vr.match_native_file(m, files["linux-x86_64"] + b"x")
+        with self.assertRaises(vr.Refused):
+            vr.match_native_file({}, b"x")
+        if NODE:
+            for name, blob, want in (("hit", files["macos-aarch64"], "PASS"), ("miss", b"not it", "FAIL")):
+                d = dict(c, name=name, native_file_b64=base64.b64encode(blob).decode())
+                with self.subTest(name):
+                    self.assertEqual(run_js([d], NATIVES["pins"], "webcrypto")[name]["steps"]["nativefile"], want)
+
+    def test_a_release_without_natives_passes_the_natives_step_and_an_unfetched_one_is_skipped(self):
+        c = VECTORS["cases"][0]
+        rep = vr.verify(c["manifest"].encode(), c["sig"], c["proof"].encode(), VECTORS["pins"], now=c["now"], uuid=c["player_uuid"], mc=c["mc"],
+                        loader=c["loader_version"], last_seq=c["last_seq"], natives_files={})
+        self.assertEqual(next(s["status"] for s in rep["steps"] if s["id"] == "natives"), "PASS")
+        n = next(x for x in NATIVES["cases"] if x["name"] == "ok_natives")
+        rep = vr.verify(n["manifest"].encode(), n["sig"], n["proof"].encode(), NATIVES["pins"], now=n["now"], uuid=n["player_uuid"], mc=n["mc"],
+                        loader=n["loader_version"], last_seq=n["last_seq"])
+        self.assertEqual(next(s["status"] for s in rep["steps"] if s["id"] == "natives"), "SKIP")
+        self.assertEqual(rep["kind"], "ok")
 
 
 class LoaderAndSourceChecks(unittest.TestCase):

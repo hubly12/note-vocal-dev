@@ -31,8 +31,10 @@ public final class AudioCore implements AudioHost {
         AudioSink open(int rate, int bufferMs) throws Exception;
     }
 
-    private final NativeBackend backend;
-    private final String failure;
+    private volatile NativeBackend backend;
+    private volatile String failure;
+    /** Calls into the native library hold the read lock; replacing the library takes the write lock, so it is never unloaded under a call. */
+    private final java.util.concurrent.locks.ReentrantReadWriteLock nativeLock = new java.util.concurrent.locks.ReentrantReadWriteLock();
     private final SinkFactory sinks;
     private final CacheFiles files;
     private final PooledNatives natives = new PooledNatives();
@@ -53,6 +55,29 @@ public final class AudioCore implements AudioHost {
     @Override
     public boolean available() {
         return backend != null;
+    }
+
+    /** The native engine in use. */
+    public NativeBackend backend() {
+        return backend;
+    }
+
+    /**
+     * Puts {@code next} in place of the native engine in use: every pooled voice is freed on the old one and new voices will come from {@code next}.
+     * No engine may be running (the caller has stopped the module, which fades its voices out and gives them back); returns the old engine, which the caller
+     * may now unload. Waits for calls of the worker threads that are still inside the old library.
+     */
+    public NativeBackend swapBackend(NativeBackend next) {
+        nativeLock.writeLock().lock();
+        try {
+            natives.closeAll();
+            NativeBackend old = backend;
+            backend = next;
+            failure = next == null ? "no native engine" : null;
+            return old;
+        } finally {
+            nativeLock.writeLock().unlock();
+        }
     }
 
     @Override
@@ -143,7 +168,12 @@ public final class AudioCore implements AudioHost {
                 ArrayDeque<Pooled> q = pool.get(key(rate, oversampling));
                 if (q != null && !q.isEmpty()) return q.pop();
             }
-            return new Pooled(backend.create(rate, oversampling), rate, oversampling);
+            nativeLock.readLock().lock();
+            try {
+                return new Pooled(backend.create(rate, oversampling), rate, oversampling);
+            } finally {
+                nativeLock.readLock().unlock();
+            }
         }
 
         @Override
@@ -172,7 +202,12 @@ public final class AudioCore implements AudioHost {
 
         @Override
         public void prepare(String syllable) {
-            if (backend != null) backend.prepare(syllable);
+            nativeLock.readLock().lock();
+            try {
+                if (backend != null) backend.prepare(syllable);
+            } finally {
+                nativeLock.readLock().unlock();
+            }
         }
 
         @Override
@@ -182,7 +217,12 @@ public final class AudioCore implements AudioHost {
 
         @Override
         public void loadEnglish(byte[] text) {
-            backend.loadEnglish(text);
+            nativeLock.readLock().lock();
+            try {
+                backend.loadEnglish(text);
+            } finally {
+                nativeLock.readLock().unlock();
+            }
         }
 
         @Override
@@ -192,7 +232,12 @@ public final class AudioCore implements AudioHost {
 
         @Override
         public String word(String text, int lang) {
-            return backend == null ? "" : backend.word(text, lang);
+            nativeLock.readLock().lock();
+            try {
+                return backend == null ? "" : backend.word(text, lang);
+            } finally {
+                nativeLock.readLock().unlock();
+            }
         }
 
         void closeAll() {
@@ -244,6 +289,20 @@ public final class AudioCore implements AudioHost {
         public boolean isOpen() {
             return sink != null;
         }
+
+        @Override
+        public synchronized void reopen() throws IOException {
+            int ms = bufferMs;
+            if (ms < 0) return;
+            Mixer keep = mixer;
+            close();
+            open(ms);
+            mixer = keep;
+            wake();
+            LOG.info("NoteVocal sound device opened again: {}", sink.facts().lines().filter(l -> l.startsWith("deviceName")).findFirst().orElse(""));
+        }
+
+        private volatile long lastReopenNanos;
 
         @Override
         public void attach(Mixer m) {
@@ -360,6 +419,17 @@ public final class AudioCore implements AudioHost {
                     wasIdle = false;
                 }
                 out.write(mix, BLOCK);
+                if (out.stalled() && System.nanoTime() - lastReopenNanos > 10_000_000_000L) {
+                    lastReopenNanos = System.nanoTime();
+                    LOG.warn("NoteVocal sound device stopped taking audio; opening it again");
+                    worker.run(() -> {
+                        try {
+                            reopen();
+                        } catch (IOException e) {
+                            LOG.warn("NoteVocal sound device could not be opened again", e);
+                        }
+                    });
+                }
                 try {
                     m.written();
                 } catch (Throwable t) {

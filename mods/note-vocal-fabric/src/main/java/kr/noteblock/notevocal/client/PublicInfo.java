@@ -2,6 +2,7 @@ package kr.noteblock.notevocal.client;
 
 import java.util.ArrayList;
 import java.util.List;
+import kr.noteblock.notevocal.api.ModuleHost;
 import kr.noteblock.notevocal.api.ModuleHost.DevFacts;
 import kr.noteblock.notevocal.api.ModuleHost.DevPanel;
 
@@ -27,7 +28,20 @@ public final class PublicInfo {
     public record Page(String title, List<String> lines) {
     }
 
+    /** The native engine facts, or null from a loader older than 0.3.0. */
+    public static ModuleHost.NativeFacts nativeFacts(DevPanel panel) {
+        try {
+            return panel.nativeFacts();
+        } catch (LinkageError old) {
+            return null;
+        }
+    }
+
     public static List<Page> pages(DevFacts f, String statusLine) {
+        return pages(f, statusLine, null);
+    }
+
+    public static List<Page> pages(DevFacts f, String statusLine, ModuleHost.NativeFacts nat) {
         List<Page> pages = new ArrayList<>();
         if (f == null) {
             pages.add(new Page("로더가 알려 주지 않아요", List.of(
@@ -72,6 +86,11 @@ public final class PublicInfo {
             running.add("모듈 " + f.version() + " · 릴리스 번호(seq) " + f.seq());
             running.add("SHA-256: " + f.sha256());
             running.add(f.sourceRepo().isEmpty() ? "소스 정보 없음 (이 릴리스의 manifest에 소스 항목이 없어요)" : "소스: " + f.sourceRepo() + " 의 커밋 " + f.sourceCommit());
+        }
+        if (nat != null) {
+            running.add("소리 엔진(네이티브): " + (nat.version().isEmpty() ? "로더 안에 든 내장 엔진" : "받은 서명 엔진 " + nat.version() + " · SHA-256 " + nat.sha256()));
+            running.add("네이티브 엔진 업데이트: " + (nat.choice() == 1 ? "받아요" : nat.choice() == 2 ? "받지 않아요(내장 엔진 사용)" : "아직 안 물어봤어요")
+                + ". 네이티브는 모듈처럼 검사되지 않고 게임과 같은 권한으로 돌지만, 모듈처럼 YubiKey로 서명되고 공개 감사 기록에 올라요. 소스는 공개하지 않아요.");
         }
         running.add("브라우저에서 검증하기: " + f.verifyUrl());
         running.add("위 SHA-256을 그 페이지의 값과 비교하면, 지금 돌고 있는 모듈이 서명된 공개 기록과 같은 파일인지 직접 확인할 수 있어요.");

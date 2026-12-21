@@ -29,6 +29,8 @@ sha256sum build/libs/notevocal-module-*.jar        # = 릴리스의 module.sha25
 다른 곳이면 `-PnativesDir=<폴더>`와 `-PnativeDll=<note_vocal.dll>`). 엔진은 이 소스에서 빌드되지 않는 **입력**이고(소스 비공개), SHA-256은 `natives/SHA256SUMS`에 있어요:
 `sha256sum -c natives/SHA256SUMS` (저장소 루트에서). 그래서 로더 jar는 모듈과 달리 "엔진 바이너리를 믿는다"는 전제가 들어가요.
 빌드하면 버전과 SHA-256은 로더 jar 안에서도 확인돼요(`natives/…`).
+**재현하는 입력**: 로더 jar의 해시는 소스와 `natives/`의 파일(= 테스터가 받은 로더 jar에서 꺼낸 내장 엔진)이 같을 때 같아요. 이 저장소에서 `./gradlew clean devJars`만 하면 기본값(`../../natives`)이 그 입력이에요. 소유자의 PC에서는 같은 파일을 `-PnativeDll=<note_vocal.dll> -PnativesDir=<폴더>`로 줘서 만들어요(폴더 안은 `<os>-<arch>/<라이브러리 파일>`). 로더 0.3.0의 내장 엔진은 0.2.x와 같은 파일이에요.
+서명된 릴리스의 `natives`(0.3.0부터)는 로더 jar에 들어가지 않고 따로 받는 파일이라 이 빌드와 무관해요(`VERIFY.md` 4-2).
 
 참고: `natives/windows-x86_64/note_vocal.dll` 안에는 만든 PC의 빌드 경로(`C:\Users\win10\.cargo\…`, 윈도 계정 이름)가 남아 있어요. 이미 테스터에게 배포된 바이너리와 같은 파일이라 그대로 공개해요. 다음 엔진 빌드부터는 경로를 지워서(`--remap-path-prefix`) 내요.
 

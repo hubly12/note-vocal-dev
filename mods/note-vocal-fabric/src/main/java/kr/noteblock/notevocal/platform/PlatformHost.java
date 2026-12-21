@@ -46,11 +46,49 @@ public final class PlatformHost {
     private static volatile ScopedHost current;
     private static boolean initialized;
     private static AudioCore audio;
+    private static kr.noteblock.notevocal.audio.NativeBackend builtIn;
+    private static kr.noteblock.notevocal.audio.NativeLibrary downloaded;
 
     /** True once per press of the menu key: for the loader's own screen, when no module is there to answer it. */
     public static boolean menuKeyClicked() {
         KeyMapping k = KEYS.get("menu");
         return k != null && k.consumeClick();
+    }
+
+    /** The native engine swap for the dev channel. */
+    public static NativeControl nativeControl() {
+        return new NativeControl() {
+            @Override
+            public synchronized String swapTo(java.nio.file.Path file) {
+                kr.noteblock.notevocal.audio.NativeLibrary lib;
+                try {
+                    lib = kr.noteblock.notevocal.audio.NativeLibrary.open(file, true);
+                } catch (Throwable t) {
+                    return "the library did not load: " + t;
+                }
+                String bad = lib.selfTest();
+                if (bad != null) {
+                    lib.close();
+                    return bad;
+                }
+                var old = audio.swapBackend(lib);
+                if (old == downloaded && downloaded != null) downloaded.close();
+                downloaded = lib;
+                return null;
+            }
+
+            @Override
+            public synchronized void useBuiltIn() {
+                var old = audio.swapBackend(builtIn);
+                if (old == downloaded && downloaded != null) downloaded.close();
+                downloaded = null;
+            }
+
+            @Override
+            public boolean builtInInUse() {
+                return downloaded == null;
+            }
+        };
     }
 
     /** The menu key's mapping (the test build presses it through the game's click counter). */
@@ -66,6 +104,7 @@ public final class PlatformHost {
         if (initialized) return;
         initialized = true;
         audio = AudioCore.forGame(FabricLoader.getInstance().getGameDir(), PlatformHost.class.getClassLoader());
+        builtIn = audio.backend();
         registerPackets();
         var category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("notevocal", "main"));
         for (int i = 0; i < KEY_IDS.length; i++)

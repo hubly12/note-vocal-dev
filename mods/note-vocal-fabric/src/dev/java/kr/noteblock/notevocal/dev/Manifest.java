@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 
 /** The signed manifest ({@code manifest.json}) and the loader's rules on it. Only read after the signature and the proof passed. */
 public record Manifest(int seq, long issuedMs, long expiresMs, String loaderMin, List<String> mc, Module module, List<String> allow,
-                       Hashed allowHashed, List<Integer> revoked, List<String> notes) {
+                       Hashed allowHashed, List<Integer> revoked, List<String> notes, Natives natives) {
     public static final long MAX_VALID_MS = 30L * 86_400_000L, FUTURE_SKEW_MS = 120_000L;
     private static final Pattern ISO = Pattern.compile("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ");
     private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}"), SALT = Pattern.compile("[0-9a-f]{32}");
@@ -49,6 +49,30 @@ public record Manifest(int seq, long issuedMs, long expiresMs, String loaderMin,
 
     /** The module the manifest points at; {@code url} is a plain file name next to the manifest. */
     public record Module(String version, String url, String sha256, long size, boolean requiresRestart, Source source) {
+    }
+
+    /** The optional signed native engine of the release: its version, the table of functions it speaks ({@code abi}) and one file per platform. */
+    public record Natives(String version, int abi, java.util.Map<String, NativeFile> files) {
+    }
+
+    public record NativeFile(String url, long size, String sha256) {
+    }
+
+    /** The newest native function table this loader speaks. */
+    public static final int NATIVE_ABI = 1;
+    /** A native library is about a megabyte or two; this is the most the loader fetches. */
+    public static final long MAX_NATIVE_BYTES = 12L << 20;
+    private static final Pattern PLAIN_NAME = Pattern.compile("[A-Za-z0-9._+-]+");
+
+    private static Natives natives(JsonObject m) throws Refusal {
+        if (!m.has("natives")) return null;
+        JsonObject n = m.getAsJsonObject("natives");
+        java.util.Map<String, NativeFile> files = new java.util.TreeMap<>();
+        for (var e : n.getAsJsonObject("files").entrySet()) {
+            JsonObject f = e.getValue().getAsJsonObject();
+            files.put(e.getKey(), new NativeFile(f.get("url").getAsString(), integer(f.get("size")), f.get("sha256").getAsString()));
+        }
+        return new Natives(n.get("version").getAsString(), (int) integer(n.get("abi")), java.util.Collections.unmodifiableMap(files));
     }
 
     /** Where the module's source is published (optional {@code module.source}); only shown to the player, never used to decide anything. */
@@ -95,7 +119,7 @@ public record Manifest(int seq, long issuedMs, long expiresMs, String loaderMin,
             return new Manifest((int) integer(m.get("seq")), iso(m.get("issued")), iso(m.get("expires")),
                 m.has("loader") && m.getAsJsonObject("loader").has("min") ? m.getAsJsonObject("loader").get("min").getAsString() : "",
                 strings(m.getAsJsonArray("mc")), module, m.has("allow") ? strings(m.getAsJsonArray("allow")) : List.of(), hashed, List.copyOf(revoked),
-                m.has("notes") ? strings(m.getAsJsonArray("notes")) : List.of());
+                m.has("notes") ? strings(m.getAsJsonArray("notes")) : List.of(), natives(m));
         } catch (Refusal r) {
             throw r;
         } catch (RuntimeException e) {
@@ -117,6 +141,11 @@ public record Manifest(int seq, long issuedMs, long expiresMs, String loaderMin,
             throw fail("this account is not on the tester list");
         if (!URL.matcher(module.url()).matches()) throw fail("module url must be a plain file name");
         if (!HEX64.matcher(module.sha256()).matches() || module.size() <= 0) throw fail("bad module entry");
+        if (natives != null) {
+            if (natives.abi() != NATIVE_ABI) throw fail("natives abi " + natives.abi() + " needs a newer loader");
+            for (NativeFile f : natives.files().values())
+                if (!PLAIN_NAME.matcher(f.url()).matches() || !HEX64.matcher(f.sha256()).matches() || f.size() <= 0 || f.size() > MAX_NATIVE_BYTES) throw fail("bad natives entry");
+        }
     }
 
     private static Refusal fail(String why) {
