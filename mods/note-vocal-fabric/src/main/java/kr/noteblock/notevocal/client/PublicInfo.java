@@ -46,7 +46,7 @@ public final class PublicInfo {
             "받을 때 보내는 건 일반 HTTPS GET 요청이에요. 본문이 없고, 쿠키·토큰·계정 이름·UUID를 담지 않아요.",
             "직접 붙이는 헤더는 User-Agent: " + f.userAgent() + " 하나예요. 그 밖에는 Java 기본 HTTP 클라이언트가 붙이는 표준 헤더(Host 등)만 가요.",
             "웹서버는 접속한 IP 주소, 시각, 받은 파일 이름을 기록에서 볼 수 있어요.",
-            "테스터 명단(UUID)은 manifest 안에 있어요. 내 계정이 명단에 있는지는 내 컴퓨터에서만 비교하고, UUID를 보내지 않아요.",
+            "테스터 명단은 manifest 안에 UUID가 아니라 솔트를 섞은 해시로만 들어 있어요(로더 0.2.2부터). 내 계정이 명단에 있는지는 내 컴퓨터에서 해시해 비교하고, UUID를 보내지 않아요.",
             "게임 서버와는 모드 전용 통로 notevocal:* 로만 이야기해요. 보내는 것: hello(프로토콜 번호, 모드 버전), query(조회할 영역 좌표), edit(고친 노트 블록의 좌표와 가사 정보: 음절, 발음, 길이 방식, 벤드, 이어 부르기), voice_edit(목소리 번호, 이름, 음색 값), voice_delete(목소리 번호).",
             "받는 것: hello, voices, sing, blocks, result, cleared. 서버가 보내 준 가사와 목소리 정보예요.")));
         pages.add(new Page("어떤 파일을 쓰나요", List.of(
