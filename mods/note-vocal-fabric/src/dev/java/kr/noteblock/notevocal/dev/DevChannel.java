@@ -117,10 +117,12 @@ public final class DevChannel implements ModuleHost.DevPanel {
             }
             runner.start(slot, jar, snapshot);
             status = "최신";
+            lastStartError = "";
             event("started " + slot.version + " seq " + slot.seq);
             return true;
         } catch (Refusal | IOException e) {
-            status = e.getMessage();
+            status = e instanceof Refusal r ? Reasons.korean(r) : e.getMessage();
+            lastStartError = status.length() > 90 ? status.substring(0, 90) + "…" : status;
             LOG.warn("NoteVocal dev: module {} not started: {}", slot.version, e.getMessage());
             event("not started " + slot.version + ": " + e.getMessage());
             return false;
@@ -213,7 +215,9 @@ public final class DevChannel implements ModuleHost.DevPanel {
         int lastSeq;
         synchronized (lock) {
             if (sha.equals(state.lastManifestSha)) {
-                if (!status.startsWith("새 버전")) status = "최신";
+                // "up to date" only when something runs or waits: a release that was accepted but did not start is not up to date
+                if (runner.running() == null && state.staged == null) status = "받은 릴리스는 있는데 모듈이 돌고 있지 않아요" + (lastStartError.isEmpty() ? "" : " (" + lastStartError + ")");
+                else if (!status.startsWith("새 버전")) status = "최신";
                 return false;
             }
             lastSeq = state.lastSeq;
@@ -248,6 +252,7 @@ public final class DevChannel implements ModuleHost.DevPanel {
             state.lastSeq = m.seq();
             state.lastManifestSha = sha;
             for (int r : m.revoked()) if (!state.revoked.contains(r)) state.revoked.add(r);
+            state.last = new DevState.Slot(m.seq(), m.module().version(), m.module().sha256());
             DevState.Slot cur = state.current;
             if (cur != null && cur.sha256.equals(m.module().sha256())) {
                 cur.seq = m.seq(); // the same module re-issued (a revoke of older seqs, a new expiry): nothing to switch
@@ -281,6 +286,10 @@ public final class DevChannel implements ModuleHost.DevPanel {
         if (runner.failing()) {
             failedRunning("it threw more than " + ModuleRunner.MAX_ERRORS + " errors within a minute");
             return;
+        }
+        if (retryRequested) {
+            retryRequested = false;
+            if (runner.running() == null) retryStored();
         }
         DevState.Slot staged;
         boolean want;
@@ -481,12 +490,79 @@ public final class DevChannel implements ModuleHost.DevPanel {
     @Override
     public void checkNow() {
         applyRequested = true;
-        if (clock.getAsLong() - lastCheckMs < 3_000) return;
-        ScheduledExecutorService p;
-        synchronized (this) {
-            p = poller;
+        if (!consent()) {
+            status = "동의 전";
+            return;
         }
-        if (p != null) p.execute(this::pollQuietly);
+        if (!checking.compareAndSet(false, true)) return; // one check at a time; the screen already says "확인 중…"
+        status = "확인 중…";
+        synchronized (this) {
+            if (manual == null) {
+                manual = Executors.newSingleThreadExecutor(r -> {
+                    Thread t = new Thread(r, "notevocal-dev-check");
+                    t.setDaemon(true);
+                    return t;
+                });
+            }
+            manual.execute(() -> {
+                try {
+                    pollQuietly();
+                    // nothing runs: the client thread also starts the stored module again (tick)
+                    if (runner.running() == null) retryRequested = true;
+                } finally {
+                    checking.set(false);
+                }
+            });
+        }
+    }
+
+    private final java.util.concurrent.atomic.AtomicBoolean checking = new java.util.concurrent.atomic.AtomicBoolean();
+    private java.util.concurrent.ExecutorService manual;
+    private volatile boolean retryRequested;
+    private volatile String lastStartError = "";
+
+    /** A check by the player is under way (the screens show "확인 중…"). */
+    public boolean checking() {
+        return checking.get();
+    }
+
+    /** Why the last start of a module failed, short, or empty. */
+    public String lastStartError() {
+        return lastStartError;
+    }
+
+    /** Seconds since the last check began, or -1 when there was none. */
+    public long secondsSinceCheck() {
+        return lastCheckMs == 0 ? -1 : Math.max(0, (clock.getAsLong() - lastCheckMs) / 1000);
+    }
+
+    /**
+     * The player pressed 지금 확인 and nothing runs: gives every module another chance (a start can fail for a reason that is gone: the audio device, another mod),
+     * checks the stored release again from the signature on and starts the staged, else the current, else the last accepted module. Client thread.
+     */
+    private void retryStored() {
+        synchronized (lock) {
+            state.badSha.clear();
+            DevState.Slot slot = state.staged != null ? state.staged : state.current != null ? state.current : state.last;
+            if (slot == null) {
+                status = "받은 모듈이 아직 없어요";
+                return;
+            }
+            boolean wasStaged = slot == state.staged;
+            if (tryStart(slot, true, Map.of())) {
+                if (wasStaged) state.previous = state.current;
+                state.current = slot;
+                state.staged = null;
+                prune();
+                save();
+                toast.accept("노래 블록 모듈 " + slot.version + " 시작됨");
+                event("restarted " + slot.version + " seq " + slot.seq);
+                return;
+            }
+            status = lastStartError;
+            event("retry failed " + slot.version + ": " + lastStartError);
+            save();
+        }
     }
 
     /** The game server asked us to look now (no URL, no code; at most once a minute). */

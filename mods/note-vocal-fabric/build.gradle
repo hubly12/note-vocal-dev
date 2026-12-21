@@ -4,7 +4,7 @@ plugins { id 'net.fabricmc.fabric-loom' version '1.19.7' }
 def mc = project.findProperty('mc') ?: '26.4'
 def fabricApiVersions = ['26.4.1': '0.170.0+26.4.1', '26.4': '0.169.4+26.4', '26.3': '0.165.0+26.3']
 if (!fabricApiVersions.containsKey(mc)) throw new GradleException("Unsupported -Pmc=${mc}; use one of ${fabricApiVersions.keySet()}")
-version = '0.4.1'
+version = '0.4.2'
 group = 'kr.noteblock'
 base { archivesName = 'note-vocal-fabric' }
 // build/libs/note-vocal-fabric-<version>-mc<mc>.jar: compiled against that Minecraft; every jar also runs on the other version (checked by the dev runs on both).
@@ -62,7 +62,7 @@ sourceSets {
 dependencies {
     testImplementation sourceSets.dev.output
 }
-def devLoaderVersion = project.findProperty('devLoaderVersion') ?: '0.2.3'
+def devLoaderVersion = project.findProperty('devLoaderVersion') ?: '0.2.4'
 def moduleVersion = project.findProperty('moduleVersion') ?: '0.6.0-dev.4'
 
 test {
@@ -90,7 +90,7 @@ loom {
             programArgs '--username', project.findProperty('user') ?: 'VocalTester'
             if (project.hasProperty('vuuid')) programArgs '--uuid', project.property('vuuid')
             property 'fabric.addMods', project.findProperty('devmods') ?: ''
-            ['origin', 'pins', 'events', 'poll', 'consent', 'state', 'loaderscreen'].each { k ->
+            ['origin', 'pins', 'events', 'poll', 'consent', 'state', 'loaderscreen', 'loaderkey', 'consentshot', 'faketitle'].each { k ->
                 if (project.hasProperty('devtest.' + k)) property 'notevocal.devtest.' + k, project.property('devtest.' + k)
             }
             property 'notevocal.dll', project.findProperty('dll') ?: nativeDll.absolutePath

@@ -241,7 +241,7 @@ class DevChannelTest {
         now.set(T0 + 31 * 86_400_000L);
         restart();
         assertNull(runner.running());
-        assertTrue(channel.status().contains("expired"), channel.status());
+        assertTrue(channel.status().contains("만료"), channel.status());
     }
 
     @Test
@@ -465,6 +465,64 @@ class DevChannelTest {
         publish(spec(3, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "ok")));
         channel.pollQuietly();
         assertEquals("", channel.lastReason());
+    }
+
+    private void waitForCheck() throws InterruptedException {
+        long end = System.nanoTime() + 5_000_000_000L;
+        while (channel.checking() && System.nanoTime() < end) Thread.sleep(5);
+        assertFalse(channel.checking(), "the check finished");
+    }
+
+    @Test
+    void anAcceptedReleaseThatDidNotStartIsNotUpToDateAndTheManualCheckRetriesIt() throws Exception {
+        files.put("notevocal-flag", new byte[] {1}); // the module cannot start now (a busy device, another mod)
+        channel.setConsent(true);
+        channel.stopPolling();
+        publish(spec(1, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "flag")));
+        assertTrue(channel.poll());
+        channel.tick();
+        assertNull(runner.running());
+        assertEquals(1, channel.state().badSha.size());
+        assertTrue(channel.lastStartError().contains("device busy"), channel.lastStartError());
+        // the same manifest again used to answer "최신" with nothing running
+        assertFalse(channel.poll());
+        assertTrue(channel.status().contains("모듈이 돌고 있지 않아요"), channel.status());
+        assertFalse(channel.status().equals("최신"));
+        // the cause is gone and the player presses 지금 확인: the stored release is verified again and the module starts, bad marks cleared
+        files.remove("notevocal-flag");
+        channel.checkNow();
+        assertEquals("확인 중…", channel.status());
+        waitForCheck();
+        channel.tick();
+        assertEquals("0.5.0-dev.1", runner.running().slot().version);
+        assertTrue(channel.state().badSha.isEmpty());
+        assertEquals("", channel.lastStartError());
+        assertEquals("0.5.0-dev.1", channel.state().current.version);
+    }
+
+    @Test
+    void aManualCheckWithNothingRunningAlwaysAnswersAndStillFailingShowsWhy() throws Exception {
+        files.put("notevocal-flag", new byte[] {1});
+        channel.setConsent(true);
+        channel.stopPolling();
+        // nothing published at all: the check says so (and again on the second press, not silence)
+        channel.checkNow();
+        waitForCheck();
+        assertTrue(channel.status().contains("확인 실패"), channel.status());
+        channel.checkNow();
+        waitForCheck();
+        assertTrue(channel.status().contains("확인 실패"), channel.status());
+        // a release that cannot start: pressing again keeps the reason on the screen
+        publish(spec(1, "0.5.0-dev.1", TestModules.module("0.5.0-dev.1", "flag")));
+        channel.checkNow();
+        waitForCheck();
+        channel.tick();
+        channel.checkNow();
+        waitForCheck();
+        channel.tick();
+        assertNull(runner.running());
+        assertTrue(channel.status().contains("시작되지 않았어요") && channel.status().contains("device busy"), channel.status());
+        assertTrue(channel.lastStartError().contains("device busy"), channel.lastStartError());
     }
 
     @Test

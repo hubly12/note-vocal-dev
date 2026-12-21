@@ -32,6 +32,11 @@ final class ConsentScreen extends Screen {
             "일반 배포용 NoteVocal을 쓰려면 이 모드를 빼고 note-vocal-fabric 을 넣어 주세요.");
     }
 
+    /** The screen this one returns to (for the tests). */
+    String parentName() {
+        return parent == null ? "none" : parent.getClass().getSimpleName();
+    }
+
     static String fingerprint(byte[] blob) {
         try {
             return "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(blob)).substring(0, 16) + "…";

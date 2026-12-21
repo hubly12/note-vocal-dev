@@ -27,7 +27,7 @@ final class TestModules {
 
     /**
      * A module that logs its start and stop into {@code notevocal-test.log} of the host's storage and hands a value over.
-     * {@code behavior}: "ok", "failStart" (start throws) or "errors" (every client tick throws).
+     * {@code behavior}: "ok", "flag" (start throws while the file notevocal-flag exists), "failStart" (start throws) or "errors" (every client tick throws).
      */
     static byte[] module(String version, String behavior) throws IOException {
         String src = """
@@ -40,6 +40,11 @@ final class TestModules {
                 public void start(ModuleHost host, Map<String, byte[]> state) {
                     this.host = host;
                     if (BEHAVIOR.equals("failStart")) throw new IllegalStateException("boom");
+                    try {
+                        if (BEHAVIOR.equals("flag") && host.storage().read("notevocal-flag") != null) throw new IllegalStateException("device busy");
+                    } catch (java.io.IOException e) {
+                        throw new RuntimeException(e);
+                    }
                     log("start " + VERSION + " state=" + new String(state.getOrDefault("k", new byte[0])));
                     if (BEHAVIOR.equals("errors")) host.onClientTick(mc -> { throw new IllegalStateException("tick"); });
                 }

@@ -41,6 +41,8 @@ public final class DevState {
     public String lastManifestSha = "";
     public List<Integer> revoked = new ArrayList<>();
     public Slot current, previous, staged;
+    /** The module of the last accepted release, whatever became of it: a manual retry has something to start when nothing is current or staged. */
+    public Slot last;
     /** Modules that failed to start or kept throwing: never staged again. */
     public List<String> badSha = new ArrayList<>();
 

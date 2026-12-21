@@ -21,6 +21,10 @@ final class Reasons {
         if (m.contains("expired")) return "릴리스가 만료됐어요";
         if (m.contains("not newer")) return "새 릴리스가 아직 없어요";
         if (m.contains("revoked")) return "회수된 릴리스예요";
+        if (r.stage() == Refusal.Stage.START) {
+            Throwable c = r.getCause();
+            return "모듈이 시작되지 않았어요 (" + (c == null ? m : c.getClass().getSimpleName() + ": " + c.getMessage()) + ")";
+        }
         return "거절됨 (" + r.stage().name().toLowerCase(java.util.Locale.ROOT) + "): " + m;
     }
 }

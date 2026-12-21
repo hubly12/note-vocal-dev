@@ -53,6 +53,11 @@ public final class PlatformHost {
         return k != null && k.consumeClick();
     }
 
+    /** The menu key's mapping (the test build presses it through the game's click counter). */
+    public static KeyMapping menuKey() {
+        return KEYS.get("menu");
+    }
+
     private PlatformHost() {
     }
 

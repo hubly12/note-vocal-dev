@@ -41,10 +41,58 @@ final class Origin {
         }
     }
 
-    private static int shotTicks;
+    private static int shotTicks, keyTicks, consentTicks;
+    private static boolean fakeMenuMade;
+
+    /** A menu that is not the vanilla title screen (what a launcher profile with a custom main menu shows). */
+    private static final class FakeMenu extends net.minecraft.client.gui.screens.Screen {
+        FakeMenu() {
+            super(net.minecraft.network.chat.Component.literal("custom main menu"));
+        }
+    }
+
+    /** {@code -Dnotevocal.devtest.consentshot=<dir>}: reports the screen the consent question opens over and photographs it; {@code .faketitle=true} swaps the title screen for {@link FakeMenu}. */
+    private static void consentTest(net.minecraft.client.Minecraft mc) {
+        String dir = System.getProperty("notevocal.devtest.consentshot");
+        if (dir == null) return;
+        if (Boolean.getBoolean("notevocal.devtest.faketitle") && !fakeMenuMade && mc.gui.screen() instanceof net.minecraft.client.gui.screens.TitleScreen) {
+            fakeMenuMade = true;
+            mc.gui.setScreen(new FakeMenu());
+            return;
+        }
+        if (mc.gui.screen() instanceof ConsentScreen c) {
+            if (consentTicks++ == 0) event("consent screen over " + c.parentName());
+            else if (consentTicks == 60) {
+                net.minecraft.client.Screenshot.grab(new java.io.File(dir), "consent-screen.png", mc.gameRenderer.mainRenderTarget(), 1, m -> {
+                });
+                event("shot consent-screen");
+            }
+        }
+    }
+
+
+    /** {@code -Dnotevocal.devtest.loaderkey=true}: in a world with no module, presses the K key through the game's own key handling (no real input) and reports the screen it opened. */
+    private static void keyTest(net.minecraft.client.Minecraft mc) {
+        if (mc.level == null || mc.player == null) return;
+        keyTicks++;
+        if (keyTicks == 100 && mc.gui.screen() == null) {
+            // the game's own click counter of the key (what a key press increments), read by consumeClick like a real press
+            try {
+                var f = net.minecraft.client.KeyMapping.class.getDeclaredField("clickCount");
+                f.setAccessible(true);
+                f.setInt(kr.noteblock.notevocal.platform.PlatformHost.menuKey(), f.getInt(kr.noteblock.notevocal.platform.PlatformHost.menuKey()) + 1);
+            } catch (ReflectiveOperationException e) {
+                event("key test failed " + e);
+            }
+        } else if (keyTicks == 140) {
+            event("key screen " + (mc.gui.screen() == null ? "none" : mc.gui.screen().getClass().getSimpleName()));
+        }
+    }
 
     /** {@code -Dnotevocal.devtest.loaderscreen=<dir>}: opens the loader's own screen once the title screen is up and saves a screenshot of it there. */
     static void tick(net.minecraft.client.Minecraft mc) {
+        if (Boolean.getBoolean("notevocal.devtest.loaderkey")) keyTest(mc);
+        consentTest(mc);
         String dir = System.getProperty("notevocal.devtest.loaderscreen");
         if (dir == null || !(mc.gui.screen() instanceof net.minecraft.client.gui.screens.TitleScreen || mc.gui.screen() instanceof LoaderScreen)) return;
         if (mc.gui.screen() instanceof net.minecraft.client.gui.screens.TitleScreen && shotTicks == 0) {

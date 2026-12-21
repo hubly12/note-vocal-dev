@@ -23,7 +23,22 @@ import org.slf4j.LoggerFactory;
 public final class DevEntry implements ClientModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("notevocal");
     private static DevChannel channel;
-    private static boolean consentAsked;
+    private static boolean consentAsked, consentToasted;
+
+    /**
+     * Where the first-run question may open: on the title screen, on any other menu that replaced it (a launcher profile with a custom main menu never shows
+     * the vanilla one), and once in a world when nothing else came; never over the loading splash or a connecting/loading screen.
+     */
+    private static boolean canAsk(Minecraft mc) {
+        Screen s = mc.gui.screen();
+        if (s == null) return mc.level != null && mc.player != null;
+        if (mc.gui.overlay() != null) return false;
+        if (s instanceof TitleScreen) return true;
+        String n = s.getClass().getSimpleName();
+        for (String transient_ : new String[] {"Loading", "Connect", "Progress", "Receiving", "GenericMessage", "GenericWaiting", "Download", "Reconfiguration", "Disconnect", "Pause"})
+            if (n.contains(transient_)) return false;
+        return true;
+    }
 
     @Override
     public void onInitializeClient() {
@@ -55,7 +70,7 @@ public final class DevEntry implements ClientModInitializer {
         DevChannel channel;
     }
 
-    private static String uuid() {
+    static String uuid() {
         var id = Minecraft.getInstance().getUser().getProfileId();
         return id == null ? null : id.toString();
     }
@@ -69,9 +84,13 @@ public final class DevEntry implements ClientModInitializer {
         Origin.tick(mc);
         DevChannel ch = channel;
         // with no module running there is no K menu: the loader answers the key itself
-        if (ch.consent() && ch.runningModule() == null && mc.gui.screen() == null && PlatformHost.menuKeyClicked()) mc.gui.setScreen(loaderScreen(null));
+        if (ch.runningModule() == null && mc.gui.screen() == null && PlatformHost.menuKeyClicked()) mc.gui.setScreen(loaderScreen(null));
         if (!ch.consent()) {
-            if (!consentAsked && mc.gui.screen() instanceof TitleScreen) {
+            if (!consentToasted) {
+                consentToasted = true;
+                toast("K 키로 개발 채널 동의 화면을 열 수 있어요");
+            }
+            if (!consentAsked && canAsk(mc)) {
                 consentAsked = true;
                 mc.gui.setScreen(new ConsentScreen(mc.gui.screen(), ch, Origin.pins(), uuid()));
             }
