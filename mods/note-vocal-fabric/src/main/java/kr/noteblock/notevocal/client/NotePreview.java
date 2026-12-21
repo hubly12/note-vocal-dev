@@ -16,6 +16,7 @@ final class NotePreview {
         VocalData d = VocalState.pending.get(pos.asLong());
         if (d == null || !VocalAudio.available()) return;
         VoiceParams params = VocalState.paramsOf(d.voiceId());
+        if (params != null) params = d.ext().apply(params);
         Minecraft mc = Minecraft.getInstance();
         if (params == null || mc.level == null) return;
         float midi = 66;

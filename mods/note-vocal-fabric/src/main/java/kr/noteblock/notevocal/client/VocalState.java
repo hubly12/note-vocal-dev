@@ -28,6 +28,8 @@ final class VocalState {
     /** The newest answer of the server to an edit, for the screens. */
     static String lastResult = "";
     static long lastResultTick;
+    /** The parameters the newest sing message was sung with (the voice's with the block's own settings on top), for the scripted checks. */
+    static VoiceParams lastSingParams;
     /** Bumped on every change of voices, so screens know to refresh. */
     static int voiceVersion;
 

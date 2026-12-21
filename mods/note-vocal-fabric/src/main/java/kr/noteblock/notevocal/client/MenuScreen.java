@@ -58,9 +58,11 @@ public final class MenuScreen extends VScreen {
         button(x, y, w, "가사 시트 (곡을 한 줄로 보고 고치기)", () -> Minecraft.getInstance().gui.setScreen(new SheetScreen(this)))
             .active = VocalState.helloed;
         y += 24;
-        button(x, y, w, "소리 기록 (10초, 문제 신고용)", () -> pendingText.setMessage(Component.literal(VocalAudio.recordDebug())));
+        button(x, y, w, "선택 영역 목소리 설정 (월드에딧 영역의 노래 블록 한꺼번에)", "월드에딧으로 고른 영역 안의 노래 블록의 떨림 속도·깊이 같은 목소리 설정을 한 번에 바꿔요", () ->
+            Minecraft.getInstance().gui.setScreen(new VoiceOverrideScreen(this))).active = VocalState.helloed;
         y += 24;
-        button(x, y, w, "목소리 만들기 / 편집", () -> Minecraft.getInstance().gui.setScreen(new VoiceEditorScreen(this, VocalState.currentVoice)))
+        button(x, y, 126, "소리 기록 (10초)", "문제 신고용으로 10초 동안 나온 소리를 기록해요", () -> pendingText.setMessage(Component.literal(VocalAudio.recordDebug())));
+        button(x + 134, y, 126, "목소리 만들기 / 편집", () -> Minecraft.getInstance().gui.setScreen(new VoiceEditorScreen(this, VocalState.currentVoice)))
             .active = VocalState.helloed;
         y += 30;
         pendingText = text(x, y, w, "");

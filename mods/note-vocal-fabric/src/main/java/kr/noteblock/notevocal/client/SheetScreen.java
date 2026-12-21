@@ -493,7 +493,7 @@ final class SheetScreen extends VScreen {
         VocalData old = s.get(i).data();
         if (t.isEmpty()) s.set(i, null);
         else if (old == null) s.set(i, new VocalData(t, Math.max(1, VocalState.currentVoice), mode, mode == VocalData.FIXED ? ms : 0, 0, 0, false));
-        else s.set(i, new VocalData(t, old.voiceId(), old.lengthMode(), old.lengthMs(), old.bendIn(), old.bendOut(), false));
+        else s.set(i, new VocalData(t, old.voiceId(), old.lengthMode(), old.lengthMs(), old.bendIn(), old.bendOut(), false).withExt(old.ext()));
         if (s.get(i).data() != null && !s.get(i).data().valid()) {
             s.undo();
             say("글자는 8바이트(한글 2자)까지예요.");

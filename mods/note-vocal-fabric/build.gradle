@@ -63,7 +63,7 @@ dependencies {
     testImplementation sourceSets.dev.output
 }
 def devLoaderVersion = project.findProperty('devLoaderVersion') ?: '0.3.1'
-def moduleVersion = project.findProperty('moduleVersion') ?: '0.6.0-dev.6'
+def moduleVersion = project.findProperty('moduleVersion') ?: '0.7.0-dev.1'
 
 test {
     useJUnitPlatform()

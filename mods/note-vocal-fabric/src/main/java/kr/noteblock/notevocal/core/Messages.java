@@ -1,6 +1,7 @@
 package kr.noteblock.notevocal.core;
 
 import kr.noteblock.notevocal.voice.VocalData;
+import kr.noteblock.notevocal.voice.VoiceOverride;
 import kr.noteblock.notevocal.voice.VoiceParams;
 
 import kr.noteblock.notevocal.core.Wire.Reader;
@@ -14,8 +15,8 @@ import java.util.UUID;
  * payload bytes after the channel id. Decoders reject trailing bytes and out-of-range counts.
  */
 public final class Messages {
-    /** The newest protocol this mod speaks. 2 adds {@code string phon} after melisma in every VocalData (0.3.0); a server that does not know it is spoken to in 1. */
-    public static final int PROTOCOL = 2;
+    /** The newest protocol this mod speaks. 3 adds the block's own voice settings ({@link VoiceOverride}) after phon in every VocalData and the region edit ops (2.26.0). 2 adds {@code string phon} after melisma in every VocalData (0.3.0); a server that does not know it is spoken to in 1. */
+    public static final int PROTOCOL = 3;
     public static final int MAX_PHON_BYTES = VocalData.MAX_PHON_BYTES;
     public static final int MAX_EDIT = 256, MAX_BLOCKS = 4096, MAX_VOICES = 4096, MAX_NAME = 24, MAX_BOX = 64;
 
@@ -27,11 +28,29 @@ public final class Messages {
     static void writeData(Writer w, VocalData d, int protocol) {
         w.string(d.syllable()).varint(d.voiceId()).b(d.lengthMode()).varint(d.lengthMs()).b(d.bendIn()).b(d.bendOut()).bool(d.melisma());
         if (protocol >= 2) w.string(d.phon());
+        if (protocol >= 3) writeOverride(w, d.ext());
+    }
+
+    static void writeOverride(Writer w, VoiceOverride o) {
+        int mask = o.mask();
+        w.varint(mask);
+        for (int i = 0; i < VoiceOverride.FIELDS - 1; i++) if (o.get(i) != null) w.f(o.get(i));
+        if (o.transpose() != null) w.b(o.transpose());
+    }
+
+    static VoiceOverride readOverride(Reader r) {
+        int mask = r.varint();
+        if ((mask & ~VoiceOverride.ALL) != 0) throw new Wire.FormatException("unknown override bits " + mask);
+        Float[] v = new Float[VoiceOverride.FIELDS];
+        for (int i = 0; i < VoiceOverride.FIELDS - 1; i++) if ((mask & (1 << i)) != 0) v[i] = r.f();
+        if ((mask & (1 << (VoiceOverride.FIELDS - 1))) != 0) v[VoiceOverride.FIELDS - 1] = (float) r.sb();
+        return VoiceOverride.of(v);
     }
 
     static VocalData readData(Reader r, int protocol) {
         VocalData d = new VocalData(r.string(VocalData.MAX_SYLLABLE_BYTES), r.varint(), r.ub(), r.varint(), r.sb(), r.sb(), r.bool());
-        return protocol >= 2 ? d.withPhon(r.string(MAX_PHON_BYTES)) : d;
+        if (protocol >= 2) d = d.withPhon(r.string(MAX_PHON_BYTES));
+        return protocol >= 3 ? d.withExt(readOverride(r)) : d;
     }
 
     static void writeParams(Writer w, VoiceParams p) {
@@ -52,7 +71,17 @@ public final class Messages {
     }
 
     /** One edit: {@code data == null} clears the block. */
-    public record EditOp(int x, int y, int z, VocalData data) {
+    public record EditOp(int x, int y, int z, VocalData data, Region region, boolean undo) {
+        public EditOp(int x, int y, int z, VocalData data) {
+            this(x, y, z, data, null, false);
+        }
+    }
+
+    /**
+     * A region edit (protocol 3, edit op 2): every vocal note block in the box (x,y,z of the op to {@code x2,y2,z2}), or in the player's WorldEdit selection
+     * when {@code selection}; {@code clear} drops the block settings, else the fields of {@code ext} are set.
+     */
+    public record Region(boolean selection, int x2, int y2, int z2, boolean clear, VoiceOverride ext) {
     }
 
     public record VoiceEdit(int voiceId, String name, VoiceParams params) {
@@ -89,7 +118,13 @@ public final class Messages {
         Writer w = new Writer().varint(ops.size());
         for (EditOp op : ops) {
             w.i(op.x()).i(op.y()).i(op.z());
-            if (op.data() == null) {
+            if (op.undo()) {
+                w.b(3);
+            } else if (op.region() != null) {
+                Region g = op.region();
+                w.b(2).b(g.selection() ? 1 : 0).i(g.x2()).i(g.y2()).i(g.z2()).b(g.clear() ? 1 : 0);
+                writeOverride(w, g.ext());
+            } else if (op.data() == null) {
                 w.b(1);
             } else {
                 w.b(0);
@@ -109,8 +144,15 @@ public final class Messages {
         List<EditOp> ops = new ArrayList<>(n);
         for (int k = 0; k < n; k++) {
             int x = r.i(), y = r.i(), z = r.i(), op = r.ub();
-            if (op > 1) throw new Wire.FormatException("unknown edit op " + op);
-            ops.add(new EditOp(x, y, z, op == 0 ? readData(r, protocol) : null));
+            if (op == 2 && protocol >= 3) {
+                int source = r.ub();
+                if (source > 1) throw new Wire.FormatException("region source " + source);
+                int x2 = r.i(), y2 = r.i(), z2 = r.i(), action = r.ub();
+                if (action > 1) throw new Wire.FormatException("region action " + action);
+                ops.add(new EditOp(x, y, z, null, new Region(source == 1, x2, y2, z2, action == 1, readOverride(r)), false));
+            } else if (op == 3 && protocol >= 3) ops.add(new EditOp(x, y, z, null, null, true));
+            else if (op > 1) throw new Wire.FormatException("unknown edit op " + op);
+            else ops.add(new EditOp(x, y, z, op == 0 ? readData(r, protocol) : null));
         }
         r.end();
         return ops;

@@ -1,6 +1,7 @@
 package kr.noteblock.notevocal.core;
 
 import kr.noteblock.notevocal.voice.VocalData;
+import kr.noteblock.notevocal.voice.VoiceOverride;
 import kr.noteblock.notevocal.voice.VoiceParams;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -58,6 +59,47 @@ class MessagesTest {
         assertArrayEquals(blocks, Messages.encodeBlocks(b, 2));
         assertThrows(Wire.FormatException.class, () -> Messages.decodeSing(sing, 1), "a v1 reader refuses the v2 payload");
         assertTrue(Messages.encodeSing(new Sing(0, 0, 0, 60f, kle), 1).length < Messages.encodeSing(new Sing(0, 0, 0, 60f, kle), 2).length, "v1 leaves the pronunciation out");
+    }
+
+    @Test
+    void protocolThreeVectorsCarryTheBlocksOwnVoiceSettings() throws Exception {
+        List<String[]> lines = new java.util.ArrayList<>();
+        for (String line : Files.readAllLines(Path.of("../../docs/note-vocal-vectors-v3.txt")))
+            if (!line.isBlank() && !line.startsWith("#")) lines.add(line.trim().split(" "));
+        assertEquals(3, lines.size());
+        VoiceOverride vib = new VoiceOverride(null, null, null, 40f, 6.5f, null, null, null, null);
+        VocalData kle = new VocalData("kle", 3, 0, 0, 0, 0, false, "k.ə.l").withExt(vib);
+        byte[] edit = HexFormat.of().parseHex(lines.get(0)[2]);
+        List<EditOp> ops = Messages.decodeEdit(edit, 3);
+        assertEquals(5, ops.size());
+        assertEquals(new EditOp(1, 64, -2, kle), ops.get(0));
+        assertEquals(new Region(true, 0, 0, 0, false, new VoiceOverride(null, null, null, null, null, 0.5f, null, null, -5)), ops.get(2).region());
+        assertEquals(new EditOp(10, 60, 10, null, new Region(false, 20, 70, 20, true, VoiceOverride.NONE), false), ops.get(3));
+        assertTrue(ops.get(4).undo());
+        assertArrayEquals(edit, Messages.encodeEdit(ops, 3));
+        byte[] sing = HexFormat.of().parseHex(lines.get(1)[2]);
+        assertEquals(new Sing(5, 70, -9, 64f, kle), Messages.decodeSing(sing, 3));
+        assertArrayEquals(sing, Messages.encodeSing(Messages.decodeSing(sing, 3), 3));
+        byte[] blocks = HexFormat.of().parseHex(lines.get(2)[2]);
+        List<BlockData> b = Messages.decodeBlocks(blocks, 3);
+        assertEquals(new VoiceOverride(.25f, .75f, .5f, 12.5f, 4f, .1f, .2f, 1.5f, 7), b.get(0).data().ext());
+        assertTrue(b.get(1).data().ext().isEmpty());
+        assertArrayEquals(blocks, Messages.encodeBlocks(b, 3));
+        assertThrows(Wire.FormatException.class, () -> Messages.decodeSing(sing, 2), "a v2 reader refuses the v3 payload");
+        assertThrows(Wire.FormatException.class, () -> Messages.decodeEdit(edit, 2), "a v2 edit decoder refuses the region ops");
+        assertTrue(Messages.encodeSing(new Sing(0, 0, 0, 60f, kle), 2).length < Messages.encodeSing(new Sing(0, 0, 0, 60f, kle), 3).length, "v2 leaves the settings out");
+    }
+
+    @Test
+    void overrideLaysOverTheVoiceAndClampsLikeAVoice() {
+        VoiceParams voice = new VoiceParams(0, 1, 0, 25, 5, 0.1f, 0, 1, 0);
+        assertSame(voice, VoiceOverride.NONE.apply(voice));
+        VoiceParams p = new VoiceOverride(null, null, null, 500f, 7f, null, null, null, -30).apply(voice);
+        assertEquals(100f, p.vibratoCents());
+        assertEquals(7f, p.vibratoHz());
+        assertEquals(-24, p.transpose());
+        assertEquals(1f, p.female(), "fields that are not set follow the voice");
+        assertEquals(0b11000, new VoiceOverride(null, null, null, 1f, 1f, null, null, null, null).mask());
     }
 
     @Test

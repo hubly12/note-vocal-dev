@@ -3,6 +3,7 @@ package kr.noteblock.notevocal.client;
 import kr.noteblock.notevocal.client.VocalAudio;
 import kr.noteblock.notevocal.core.Messages.EditOp;
 import kr.noteblock.notevocal.voice.VocalData;
+import kr.noteblock.notevocal.voice.VoiceOverride;
 import kr.noteblock.notevocal.voice.VoiceParams;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -25,6 +26,8 @@ final class BlockEditorScreen extends VScreen {
     private String syllable, originalSyllable, originalPhon;
     private int voice, mode, ms, bendIn, bendOut;
     private boolean melisma;
+    private VoiceOverride ext = VoiceOverride.NONE;
+    private Button extButton;
     private EditBox syllableBox;
     private Button voiceButton, modeButton, melismaButton;
     private VSlider msSlider;
@@ -44,11 +47,12 @@ final class BlockEditorScreen extends VScreen {
         bendIn = d.bendIn();
         bendOut = d.bendOut();
         melisma = d.melisma();
+        ext = d.ext();
     }
 
     @Override
     protected void init() {
-        int x0 = this.width / 2 - 150, y = Math.max(8, this.height / 2 - 115);
+        int x0 = this.width / 2 - 150, y = Math.max(8, this.height / 2 - 127);
         BlockPos p = BlockPos.of(pos);
         centered(y, "노래 블록 (" + p.getX() + ", " + p.getY() + ", " + p.getZ() + ")");
         y += 16;
@@ -90,6 +94,15 @@ final class BlockEditorScreen extends VScreen {
         slider(x0, y, 148, "들어가기", -12, 12, 0.25, bendIn / 4.0, v -> fmt(v), v -> bendIn = (int) Math.round(v * 4));
         slider(x0 + 152, y, 148, "끝나기", -12, 12, 0.25, bendOut / 4.0, v -> fmt(v), v -> bendOut = (int) Math.round(v * 4));
         y += 26;
+        extButton = button(x0, y, 300, "", "이 블록만 떨림 속도·깊이, 남성/여성/어린이, 숨소리, 울림, 음량, 음높이 이동을 목소리와 다르게 정해요", () -> {
+            VoiceParams base = VocalState.paramsOf(voice);
+            Minecraft.getInstance().gui.setScreen(new VoiceOverrideScreen(this, ext, base, e -> {
+                ext = e;
+                refreshExt();
+            }));
+        });
+        refreshExt();
+        y += 24;
         status = text(x0, y, 300, "");
         y += 14;
         button(x0, y, 72, "미리듣기", "지금 설정을 이 블록의 음높이로 내 컴퓨터에서만 들어요", this::preview);
@@ -154,6 +167,11 @@ final class BlockEditorScreen extends VScreen {
         msSlider.active = mode == VocalData.FIXED;
     }
 
+    private void refreshExt() {
+        int n = Integer.bitCount(ext.mask());
+        extButton.setMessage(Component.literal(n == 0 ? "이 블록만의 목소리 세부 설정 (떨림 등): 목소리를 따라가요" : "이 블록만의 목소리 세부 설정 (떨림 등): " + n + "개 지정"));
+    }
+
     private void refreshMelisma() {
         melismaButton.setMessage(Component.literal("앞 글자 모음 잇기 (~): " + (melisma ? "켜기" : "끄기")));
     }
@@ -163,6 +181,7 @@ final class BlockEditorScreen extends VScreen {
         VocalData d = new VocalData(s, voice, mode, mode == VocalData.FIXED ? ms : 0, bendIn, bendOut, melisma);
         // the pronunciation the lyric splitter wrote belongs to the spelling it was written for
         if (s.equals(originalSyllable)) d = d.withPhon(originalPhon);
+        d = d.withExt(ext);
         if (!d.valid()) {
             String why;
             if (voice <= 0) why = "목소리를 먼저 만들어 주세요.";
@@ -188,7 +207,7 @@ final class BlockEditorScreen extends VScreen {
             var state = mc.level.getBlockState(BlockPos.of(pos));
             if (state.hasProperty(NoteBlock.NOTE)) midi = 54 + state.getValue(NoteBlock.NOTE);
         }
-        VocalAudio.previewData(params, d, midi);
+        VocalAudio.previewData(ext.apply(params), d, midi);
     }
 
     private void save() {

@@ -496,6 +496,48 @@ public final class CheckRun {
                 say("applied " + n);
                 waiting = "result";
             }
+            case "block-ext" -> { // block-ext x,y,z male=..,vh=..: the block's own settings through the real edit path
+                String[] a = rest.split(" ");
+                String[] c = a[0].split(",");
+                long pos = BlockPos.asLong(Integer.parseInt(c[0]), Integer.parseInt(c[1]), Integer.parseInt(c[2]));
+                VocalData d = VocalState.blocks.get(pos);
+                if (d == null) say("block-ext no lyric at " + a[0]);
+                else {
+                    VocalNet.sendEdits(List.of(new kr.noteblock.notevocal.core.Messages.EditOp(BlockPos.getX(pos), BlockPos.getY(pos), BlockPos.getZ(pos),
+                        d.withExt(parseExt(a.length > 1 ? a[1] : "")))));
+                    say("block-ext sent");
+                }
+                VocalState.lastResult = "";
+                resultSince = 0;
+                waiting = "result";
+            }
+            case "ext-dump" -> {
+                String[] c = rest.split(",");
+                VocalData d = VocalState.blocks.get(BlockPos.asLong(Integer.parseInt(c[0]), Integer.parseInt(c[1]), Integer.parseInt(c[2])));
+                say("ext-dump " + (d == null ? "none" : d.ext().mask() + " " + d.ext()));
+                finishNow();
+            }
+            case "last-sing" -> {
+                say("last-sing " + VocalState.lastSingParams);
+                finishNow();
+            }
+            case "chat-command" -> {
+                if (mc.player != null) mc.player.connection.sendCommand(rest);
+                finishNow();
+            }
+            case "override-set" -> { // override-set <bit> <value> on the open override screen
+                String[] a = rest.split(" ");
+                if (mc.gui.screen() instanceof VoiceOverrideScreen s) s.checkSet(Integer.parseInt(a[0]), Float.parseFloat(a[1]));
+                else say("override-set no screen");
+                finishNow();
+            }
+            case "override-press" -> {
+                if (mc.gui.screen() instanceof VoiceOverrideScreen s) s.checkPress(rest);
+                else say("override-press no screen");
+                VocalState.lastResult = "";
+                resultSince = 0;
+                waiting = "result";
+            }
             case "wait-result" -> {
                 resultSince = 0;
                 waiting = "result";
@@ -517,6 +559,8 @@ public final class CheckRun {
                         MenuScreen.devPanel = STUB_PANEL;
                         mc.gui.setScreen(new MenuScreen());
                     }
+                    case "region" -> mc.gui.setScreen(new VoiceOverrideScreen(null));
+                    case "override" -> mc.gui.setScreen(new VoiceOverrideScreen(null, kr.noteblock.notevocal.voice.VoiceOverride.NONE, VocalState.paramsOf(VocalState.currentVoice), e -> { }));
                     case "block" -> mc.gui.setScreen(new BlockEditorScreen(null,
                         new BlockPos(Integer.parseInt(a[1]), Integer.parseInt(a[2]), Integer.parseInt(a[3]))));
                     case "none" -> mc.gui.setScreen(null);
@@ -755,6 +799,18 @@ public final class CheckRun {
                 finishNow();
             }
         }
+    }
+
+    /** "male=.5,vh=6,transpose=-3" to the block settings (keys male female child vc vh breathy ring volume transpose). */
+    private static kr.noteblock.notevocal.voice.VoiceOverride parseExt(String text) {
+        String[] keys = {"male", "female", "child", "vc", "vh", "breathy", "ring", "volume", "transpose"};
+        Float[] v = new Float[keys.length];
+        for (String kv : text.split(",")) {
+            if (kv.isBlank()) continue;
+            String[] p = kv.split("=");
+            for (int i = 0; i < keys.length; i++) if (keys[i].equals(p[0])) v[i] = Float.parseFloat(p[1]);
+        }
+        return kr.noteblock.notevocal.voice.VoiceOverride.of(v);
     }
 
     private static void finishNow() {

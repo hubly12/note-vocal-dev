@@ -81,6 +81,8 @@ final class VocalNet {
         if (mc.level == null) return;
         VoiceParams params = VocalState.paramsOf(s.data().voiceId());
         if (params == null) return; // an unknown or deleted voice: stay silent
+        params = s.data().ext().apply(params);
+        VocalState.lastSingParams = params;
         long pos = BlockPos.asLong(s.x(), s.y(), s.z());
         if (!sangOnce) {
             sangOnce = true;
@@ -132,9 +134,8 @@ final class VocalNet {
      * the newest. The mod adopts the protocol of the latest answer, so nobody waits for a timeout.
      */
     static void sendHelloBoth(String modVersion) {
-        LOG.info("NoteVocal hello sent to the server (protocol 1 and {}), no answer yet: {}", Messages.PROTOCOL, !VocalState.helloed);
-        sendHello(modVersion, 1);
-        sendHello(modVersion, Messages.PROTOCOL);
+        LOG.info("NoteVocal hello sent to the server (protocols 1 to {}), no answer yet: {}", Messages.PROTOCOL, !VocalState.helloed);
+        for (int p = 1; p <= Messages.PROTOCOL; p++) sendHello(modVersion, p);
     }
 
     /** One hello of the given protocol. */
@@ -169,10 +170,21 @@ final class VocalNet {
     }
 
     /** Sends one batch of edits straight away (the block editor). */
+    /** Region edit by the player's WorldEdit selection (protocol 3): the server finds every vocal block in it. */
+    static void sendRegionBySelection(boolean clear, kr.noteblock.notevocal.voice.VoiceOverride ext) {
+        sendEdits(List.of(new EditOp(0, 0, 0, null, new Messages.Region(true, 0, 0, 0, clear, ext), false)));
+    }
+
+    /** Takes back the last region edit of this player on the server. */
+    static void sendRegionUndo() {
+        sendEdits(List.of(new EditOp(0, 0, 0, null, null, true)));
+    }
+
     static void sendEdits(List<EditOp> ops) {
         for (int i = 0; i < ops.size(); i += Messages.MAX_EDIT)
             send("edit", Messages.encodeEdit(ops.subList(i, Math.min(ops.size(), i + Messages.MAX_EDIT)), VocalState.protocol));
         for (EditOp op : ops) {
+            if (op.region() != null || op.undo()) continue;
             long pos = BlockPos.asLong(op.x(), op.y(), op.z());
             if (op.data() == null) VocalState.blocks.remove(pos);
             else VocalState.blocks.put(pos, op.data());
@@ -219,6 +231,7 @@ final class VocalNet {
         for (int i = 0; i < ops.size(); i += Messages.MAX_EDIT)
             editBatches.add(Messages.encodeEdit(ops.subList(i, Math.min(ops.size(), i + Messages.MAX_EDIT)), VocalState.protocol));
         for (EditOp op : ops) {
+            if (op.region() != null || op.undo()) continue;
             long pos = BlockPos.asLong(op.x(), op.y(), op.z());
             if (op.data() == null) VocalState.blocks.remove(pos);
             else VocalState.blocks.put(pos, op.data());
@@ -234,6 +247,7 @@ final class VocalNet {
         for (int i = 0; i < ops.size(); i += Messages.MAX_EDIT)
             editBatches.add(Messages.encodeEdit(ops.subList(i, Math.min(ops.size(), i + Messages.MAX_EDIT)), VocalState.protocol));
         for (EditOp op : ops) {
+            if (op.region() != null || op.undo()) continue;
             long pos = BlockPos.asLong(op.x(), op.y(), op.z());
             if (op.data() == null) VocalState.blocks.remove(pos);
             else VocalState.blocks.put(pos, op.data());
