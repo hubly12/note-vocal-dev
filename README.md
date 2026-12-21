@@ -56,6 +56,10 @@ NoteVocal은 노트 블록이 가사를 노래하게 하는 Minecraft(Fabric) �
 - 로더가 모듈에 하는 바이트코드 검사는 네이티브에는 **없어요**. 네이티브 코드는 게임 프로세스 안에서 PC 전체의 권한으로 실행돼요.
 - 그래서 테스터는 모듈 동의와 **별도로** 네이티브 동의를 해요. 받지 않기를 고르면 로더의 내장 엔진을 써요.
 
+## 릴리스하지 않은 태그
+
+`notevocal-loader-0.3.0`은 **한 번도 배포하지 않았어요**: 그 빌드는 Windows 내장 네이티브 파일 이름이 잘못돼(`note_vocal_cur.dll`, 로더는 `note_vocal.dll`을 찾아요) 내장 엔진을 못 찾았어요. 태그는 옮기지 않고 그대로 두고, 고친 로더는 0.3.1로 내요. 공식 로더 목록(`config/devchannel/loaders.json`)에도 0.3.0은 없어요.
+
 ## English, short
 
 NoteVocal is a Fabric client mod that makes note blocks sing lyrics. This repository is the source of its *dev channel*: a loader and a hot-swappable module, delivered from `https://noteblock.kr/dev/notevocal/` and signed with the owner's YubiKey; every signature is also recorded in a public, witnessed audit log. Anyone can verify a release in the browser (<https://noteblock.kr/dev/notevocal/verify.html>), with `tools/devchannel/verify_release.py`, or by hand (`VERIFY.md`), and can rebuild the module (`BUILD.md`) and compare its SHA-256 with the manifest. The loader fetches only that one origin over HTTPS GET with no identifying payload, and scans each module's bytecode for file, network, process and reflection access before loading it. The native sound engine is closed source; its binaries and hashes are in `natives/`. **Source available for review and verification; no license granted.**
