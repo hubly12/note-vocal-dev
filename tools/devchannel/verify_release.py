@@ -14,7 +14,9 @@ Steps (stops nothing: every step is reported; the verdict follows the first fail
              rpi1's witness cosigned (docs/devchannel.md, VERIFY.md)
   manifest   schema, channel, validity <= 30 days, not expired, seq, not revoked, module entry; with --uuid/--mc/--loader/--last-seq: the loader's rules
   module     the jar's SHA-256 and size equal the manifest's
-Exit code 0 = valid (and, when --jar is given, the build matches), 1 = not.
+  source     (--online) the public repo's tag notevocal-module-<version> names the manifest's module.source.commit (GitHub API)
+  loader     (--loader-jar) your installed dev loader is in config/devchannel/loaders.json and meets the release's loader.min
+Exit code 0 = valid (and, when given, the build matches and the loader is official and new enough), 1 = not.
 Shared test vectors with the Java loader and the browser verifier: tools/devchannel/test-vectors/devchannel.json.
 """
 import argparse
@@ -50,6 +52,10 @@ SOURCE_REPO = re.compile(r"^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$
 
 class Refused(Exception):
     pass
+
+
+class Warned(Exception):
+    """A check that could not be made (offline, rate limit): shown as WARN, never changes the verdict."""
 
 
 # ------------------------------------------------------------------ Ed25519
@@ -450,13 +456,51 @@ def check_keys(pins, registry, dns_pin):
 
 
 # ------------------------------------------------------------------ the whole check
+def source_repo_parts(source):
+    m = re.fullmatch(r"https://github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)", source["repo"])
+    return m.group(1), m.group(2)
+
+
+def check_source(manifest, version, tag_result):
+    """The public repo's tag `notevocal-module-<version>` must name the manifest's `module.source.commit`.
+    tag_result: {"commit": sha} | {"missing": True} | {"unreachable": reason} (made by fetch_source_tag or a test)."""
+    src = source_of(manifest)
+    if src is None:
+        raise Warned("this release names no source (module.source)")
+    if tag_result is None or "unreachable" in tag_result:
+        raise Warned("could not read the tag from GitHub (%s)" % (tag_result or {}).get("unreachable", "offline"))
+    if tag_result.get("missing"):
+        raise Refused("the repository has no tag notevocal-module-%s" % version)
+    if tag_result["commit"] != src["commit"]:
+        raise Refused("tag notevocal-module-%s names %s, the manifest says %s" % (version, tag_result["commit"][:12], src["commit"][:12]))
+    return "tag notevocal-module-%s = commit %s of %s" % (version, src["commit"][:12], src["repo"])
+
+
+def load_loaders(path):
+    d = json.loads(Path(path).read_text(encoding="utf-8"))
+    return d["loaders"]
+
+
+def check_loader(loader_jar, loaders, manifest):
+    """A loader jar the tester installed: is it one of ours (SHA-256 of the file), and does it meet the release's loader.min?"""
+    h = hashlib.sha256(loader_jar).hexdigest()
+    entry = next((l for l in loaders if l["sha256"] == h), None)
+    if entry is None:
+        raise Refused("sha256 %s is not in the official loader list" % h)
+    lo = (manifest.get("loader") or {}).get("min") if manifest else None
+    if lo and vkey(entry["version"]) < vkey(lo):
+        raise Refused("official loader %s, but this release needs %s or newer" % (entry["version"], lo))
+    return "official loader %s%s" % (entry["version"], (", meets the required %s" % lo) if lo else "")
+
+
 STEP_TITLES = {"signature": "서명 (YubiKey)", "proof": "감사 기록 포함 증명", "manifest": "릴리스 규칙", "module": "모듈 파일",
-               "build": "내가 빌드한 파일과 비교", "keys": "공개 키 교차 확인"}
-KINDS = ("signature", "proof", "manifest", "module", "keys")
+               "build": "내가 빌드한 파일과 비교", "keys": "공개 키 교차 확인",
+               "source": "소스 저장소 교차 확인", "loader": "내 로더 jar 확인"}
+KINDS = ("signature", "proof", "manifest", "module", "keys", "source")
 
 
 def verify(manifest_raw, sig_text, proof_raw, pins, *, now, jar=None, local_jar=None, uuid=None, mc=None, loader=None,
-           last_seq=None, keys_check=None, use_lib=True):
+           last_seq=None, keys_check=None, source_check=None, loader_jar=None, loaders=None, use_lib=True):
     """Every step is run; `kind` is the first failed release step ('ok' when none): signature, proof, manifest, module, keys."""
     steps, info = [], {}
 
@@ -468,6 +512,8 @@ def verify(manifest_raw, sig_text, proof_raw, pins, *, now, jar=None, local_jar=
             detail = fn(*a)
             steps.append({"id": name, "title": STEP_TITLES[name], "status": "PASS", "detail": detail or ""})
             return detail
+        except Warned as e:
+            steps.append({"id": name, "title": STEP_TITLES[name], "status": "WARN", "detail": str(e)})
         except Refused as e:
             steps.append({"id": name, "title": STEP_TITLES[name], "status": "FAIL", "detail": str(e)})
         except (ValueError, KeyError, TypeError, AttributeError) as e:  # malformed input is a refusal, never a crash
@@ -498,6 +544,9 @@ def verify(manifest_raw, sig_text, proof_raw, pins, *, now, jar=None, local_jar=
     run("manifest", rules)
     run("module", lambda: check_module(checked, jar), skip=None if checked and jar is not None else ("no jar given" if jar is None else "manifest refused"))
     run("keys", lambda: check_keys(pins, keys_check[0], keys_check[1]), skip=None if keys_check else "not requested (--online)")
+    parsed = checked or manifest
+    run("source", lambda: check_source(parsed, parsed["module"]["version"], source_check), skip=None if source_check is not None and parsed else "not requested (--online)")
+    run("loader", lambda: check_loader(loader_jar, loaders, parsed), skip=None if loader_jar is not None else "no loader jar given (--loader-jar)")
     build = None
     if local_jar is not None and manifest:
         ok = hashlib.sha256(local_jar).hexdigest() == manifest["module"]["sha256"] and len(local_jar) == manifest["module"]["size"]
@@ -522,6 +571,16 @@ def _load_pins(path):
     return pins
 
 
+def _find_loaders(arg):
+    if arg:
+        return arg
+    here = Path(__file__).resolve().parent
+    for c in (here / "loaders.json", here.parent / "config" / "devchannel" / "loaders.json", here.parent.parent / "config" / "devchannel" / "loaders.json"):
+        if c.exists():
+            return c
+    raise SystemExit("loaders.json not found: pass --loaders (config/devchannel/loaders.json of the public repo)")
+
+
 def _find_pins(arg):
     if arg:
         return arg
@@ -532,6 +591,25 @@ def _find_pins(arg):
     raise SystemExit("pins.json not found: pass --pins (it is config/devchannel/pins.json of the public repo)")
 
 
+def fetch_source_tag(source, version):
+    """GitHub API: the commit the public repo's tag notevocal-module-<version> names. {"commit"} | {"missing"} | {"unreachable"}."""
+    owner, repo = source_repo_parts(source)
+    base = "https://api.github.com/repos/%s/%s/git/" % (owner, repo)
+    try:
+        try:
+            ref = json.loads(fetch(base + "ref/tags/notevocal-module-" + version))
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return {"missing": True}
+            raise
+        obj = ref["object"]
+        if obj["type"] == "tag":  # an annotated tag: one more hop to the commit
+            obj = json.loads(fetch(base + "tags/" + obj["sha"]))["object"]
+        return {"commit": obj["sha"]}
+    except (OSError, ValueError, KeyError, urllib.error.URLError) as e:
+        return {"unreachable": str(e)[:80]}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     src = ap.add_mutually_exclusive_group()
@@ -539,7 +617,9 @@ def main(argv=None):
     src.add_argument("--dir")
     ap.add_argument("--pins")
     ap.add_argument("--jar", help="a module jar you built yourself: compared with the release (and used as the module when --dir has none)")
-    ap.add_argument("--online", action="store_true")
+    ap.add_argument("--online", action="store_true", help="also compare the pinned audit keys with the DNS TXT pin and the module source tag with GitHub")
+    ap.add_argument("--loader-jar", help="the dev loader jar you installed: is it an official one, and new enough for this release?")
+    ap.add_argument("--loaders", help="loaders.json (default: config/devchannel/loaders.json of the repo, or next to this script)")
     ap.add_argument("--uuid")
     ap.add_argument("--mc")
     ap.add_argument("--loader")
@@ -572,8 +652,11 @@ def main(argv=None):
         except (OSError, ValueError, urllib.error.URLError) as e:
             raise SystemExit("--online: cannot read the public keys (%s)" % e)
     local = Path(a.jar).read_bytes() if a.jar else None
+    source_check = fetch_source_tag(source_of(manifest), manifest["module"]["version"]) if a.online and source_of(manifest) else ({"unreachable": "no module.source"} if a.online else None)
+    loader_jar = Path(a.loader_jar).read_bytes() if a.loader_jar else None
+    loaders = load_loaders(_find_loaders(a.loaders)) if loader_jar is not None else None
     rep = verify(manifest_raw, sig, proof, pins, now=now, jar=jar, local_jar=local, uuid=a.uuid, mc=a.mc, loader=a.loader,
-                 last_seq=a.last_seq, keys_check=keys_check)
+                 last_seq=a.last_seq, keys_check=keys_check, source_check=source_check, loader_jar=loader_jar, loaders=loaders)
     if a.json:
         print(json.dumps(rep, indent=2, ensure_ascii=False))
     else:
@@ -585,8 +668,13 @@ def main(argv=None):
                 i["seq"], i["version"], i["sha256"], i["issued"], i["expires"], i["testers"], i["loader_min"], ",".join(i["mc"] or [])))
             if i["source"]:
                 print("  source %s @ %s" % (i["source"]["repo"], i["source"]["commit"]))
+            for n in i.get("notes") or []:
+                print("  note: %s" % n)
+            if i.get("revoked"):
+                print("  revoked seqs: %s" % ", ".join(str(x) for x in i["revoked"]))
         print("\nVERDICT: %s%s" % (rep["verdict"], "" if rep["kind"] == "ok" else " (first failure: %s)" % rep["kind"]))
-    return 0 if rep["verdict"] == "VALID" and rep["build_matches"] is not False else 1
+    loader_bad = any(st["id"] == "loader" and st["status"] == "FAIL" for st in rep["steps"])
+    return 0 if rep["verdict"] == "VALID" and rep["build_matches"] is not False and not loader_bad else 1
 
 
 if __name__ == "__main__":

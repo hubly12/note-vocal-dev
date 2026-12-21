@@ -97,7 +97,7 @@ PY
 ## 3. 릴리스 규칙
 
 ```sh
-jq '{seq, issued, expires, revoked, mc, loader, testers: (.allow_hashed.sha256|length), module}' manifest.json
+jq '{seq, issued, expires, revoked, mc, loader, notes, testers: (.allow_hashed.sha256|length), module}' manifest.json   # notes = 릴리스 노트, loader.min = 필요한 로더, revoked = 철회된 순번
 date -u +%FT%TZ        # expires보다 앞이어야 하고, expires - issued <= 30일, seq가 revoked에 없어야 해요
 jq -r '(has("allow") and has("allow_hashed")) or ((has("allow")|not) and (has("allow_hashed")|not))' manifest.json   # false여야 해요: 둘 중 정확히 하나
 ```
@@ -123,10 +123,31 @@ sha256sum notevocal-module-*.jar; jq -r .module.sha256 manifest.json      # 같�
 stat -c %s notevocal-module-*.jar; jq -r .module.size manifest.json       # 같아야 해요
 ```
 
-## 5. 소스와 같은지 (재현 빌드)
+## 5. 소스와 같은지 (태그 확인과 재현 빌드)
 
-`manifest.json`의 `module.source`가 이 저장소와 커밋을 가리켜요. 그 커밋을 받아 `BUILD.md`대로 빌드한 모듈의 SHA-256이 위 값과 같으면, 서명된 파일이 공개된 소스에서 나왔다는 뜻이에요.
+`manifest.json`의 `module.source`가 이 저장소와 커밋을 가리켜요. 먼저 그 커밋이 공개 저장소의 모듈 태그와 같은지 봐요:
+
+```sh
+V=$(jq -r .module.version manifest.json)
+git ls-remote https://github.com/hubly12/note-vocal-dev "refs/tags/notevocal-module-$V"   # 첫 열 = 아래 값이어야 해요
+jq -r .module.source.commit manifest.json
+```
+
+(브라우저 페이지와 `verify_release.py --online`은 같은 확인을 GitHub API로 해요.) 그 커밋을 받아 `BUILD.md`대로 빌드한 모듈의 SHA-256이 위 값과 같으면, 서명된 파일이 공개된 소스에서 나왔다는 뜻이에요.
 (Same bytes as the build from `module.source`'s commit: see `BUILD.md`.)
+
+## 6. 내가 설치한 로더 jar가 공식 파일인지
+
+테스터는 로더 jar를 손으로 설치해요. 공식 로더 목록(버전별 SHA-256)은 이 저장소의 `config/devchannel/loaders.json`이에요:
+
+```sh
+sha256sum "$HOME/.minecraft/mods/note-vocal-dev-"*.jar        # 내 파일 (경로는 내 설치 위치에 맞게)
+jq -r '.loaders[] | .version + "  " + .sha256' config/devchannel/loaders.json
+jq -r .loader.min manifest.json                               # 내 로더 버전이 이 값 이상이어야 해요
+```
+
+내 파일의 해시가 목록의 어느 줄과 같으면 그 버전의 공식 로더예요 (바이트까지 같아요). 목록에 없으면 공식 로더가 아니에요.
+`python tools/devchannel/verify_release.py --loader-jar <내 로더 jar>`와 브라우저 페이지의 "내가 설치한 개발 로더 jar"가 같은 확인을 해요.
 
 ## 이 확인이 말해 주는 것과 아닌 것
 

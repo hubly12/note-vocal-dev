@@ -17,6 +17,7 @@ NoteVocal은 노트 블록이 가사를 노래하게 하는 Minecraft(Fabric) �
 |---|---|
 | `mods/note-vocal-fabric/` | 로더와 모듈의 Java 소스, Gradle 빌드 (`BUILD.md`) |
 | `natives/` | 소리 엔진 바이너리(Windows, Linux, macOS 2종)와 `SHA256SUMS`. 소스는 비공개 (아래) |
+| `config/devchannel/loaders.json` | 공식 로더 jar 목록(버전별 SHA-256) |
 | `config/devchannel/pins.json` | 로더가 믿는 공개키: 서명 키(YubiKey)와 감사 기록 키(수집기, 증인, 릴리스 기록 키). 비밀 없음 |
 | `tools/devchannel/verify_release.py` | 릴리스 확인 도구 (파이썬 3, 표준 라이브러리만; `cryptography`가 있으면 그걸 써요) |
 | `web/` | 브라우저 확인 페이지의 소스 (`verify-release.js`, 감사 페이지의 `verify.js` 위에서 돌아요) |
@@ -26,7 +27,7 @@ NoteVocal은 노트 블록이 가사를 노래하게 하는 Minecraft(Fabric) �
 ## 릴리스 확인하기
 
 1. **브라우저**: <https://noteblock.kr/dev/notevocal/verify.html>: 지금 올라 있는 릴리스를 게임과 같은 순서로 확인해요. 파일은 어디에도 올라가지 않아요.
-2. **명령줄**: `python tools/devchannel/verify_release.py` (옵션: `--online` 감사 키를 DNS TXT와 비교, `--jar 내가_빌드한.jar` 비교, `--uuid`, `--dir`, `--json`).
+2. **명령줄**: `python tools/devchannel/verify_release.py` (옵션: `--online` 감사 키를 DNS TXT와, 소스 태그를 GitHub와 비교, `--jar 내가_빌드한.jar` 모듈 비교, `--loader-jar 내가_설치한_로더.jar` 공식 로더인지 확인, `--uuid`, `--dir`, `--json`).
 3. **손으로**: `VERIFY.md` (ssh-keygen, openssl, sha256sum만으로).
 
 세 가지는 같은 시험 자료로 같은 판정을 내는지 시험돼요 (`python tools/devchannel/test_verifiers.py`).

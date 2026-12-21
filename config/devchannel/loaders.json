@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "_": "Official NoteVocal dev loaders (public data). Each loader jar is note-vocal-dev-<version>+mc26.4.jar; the hash is of that file as testers install it. Add an entry for every new loader release; docs/devchannel.md.",
+  "loaders": [
+    {
+      "version": "0.1.0",
+      "sha256": "fbef890089f8337171bfb136d1a4d5452d19c986674c491c5149ae3fc850fe70",
+      "built": "2026-12-20"
+    },
+    {
+      "version": "0.2.0",
+      "sha256": "2929f897b4564d963b19c1bd06e640473a45d33d6c5ae5cc16a0407089c99e31",
+      "built": "2026-12-21"
+    },
+    {
+      "version": "0.2.1",
+      "sha256": "608b151d53f9d5b124ad24356cbce8cfc8fa04352d587c8405e8b9634cd4ccce",
+      "built": "2026-12-21"
+    },
+    {
+      "version": "0.2.2",
+      "sha256": "3d9f07d03a322f854338e96de386c7798f6135aa2192b71c2a79fe60792e6206",
+      "built": "2026-12-21"
+    }
+  ]
+}
