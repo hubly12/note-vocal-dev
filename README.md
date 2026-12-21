@@ -40,7 +40,7 @@ NoteVocal은 노트 블록이 가사를 노래하게 하는 Minecraft(Fabric) �
 ## 무엇에 연결하고 무엇을 보내나요 (게임 안 "공개 정보" 화면과 같은 내용)
 
 - **연결**: 로더는 `https://noteblock.kr/dev/notevocal/` 에서만 파일을 받아요 (https만, 리다이렉트 따라가지 않음). 파일: `manifest.json`, `manifest.json.sig`, `manifest.proof.json`, 새 릴리스가 있을 때 모듈 jar. 게임을 켜 둔 동안 10분마다, 그리고 "지금 확인"을 누를 때 확인해요. 그 밖에 로더가 따로 연결하는 곳은 없어요.
-- **보내는 것**: 일반 HTTPS GET. 본문 없음, 쿠키·토큰·계정 이름·UUID 없음. 직접 붙이는 헤더는 `User-Agent: notevocal-dev-loader` 하나예요. 웹서버는 접속한 IP 주소, 시각, 받은 파일 이름을 볼 수 있어요. 테스터 명단은 UUID가 아니라 매 릴리스마다 새 솔트를 쓴 SHA-256 해시 목록(`allow_hashed`)이고, 내 계정이 목록에 있는지는 내 컴퓨터에서 내 UUID를 해시해 비교해요(아무것도 보내지 않아요).
+- **보내는 것**: 일반 HTTPS GET. 본문 없음, 쿠키·토큰·계정 이름·UUID 없음. 직접 붙이는 헤더는 `User-Agent: notevocal-dev-loader` 하나예요. noteblock.kr 앞단의 Cloudflare는 모든 접속의 IP 주소·시각·받은 파일을 처리하고, 우리는 대시보드의 집계 통계만 봐요(요청별 IP 목록은 받지 않아요). 우리 사이트 서버는 요청별 접속 기록(액세스 로그)을 남기지 않고, 개발 채널 파일을 받을 때 IP나 시각을 저장하지 않아요(사이트는 모드와 무관하게 두 곳에서만 IP를 메모리 안에서 해시로 잠깐 써요: 예전 주소 yax0.cc에서 넘어오는 로그인 일회용 링크와 인증 코드 시도 횟수 제한; 저장하지 않아요). 테스터 명단은 UUID가 아니라 매 릴리스마다 새 솔트를 쓴 SHA-256 해시 목록(`allow_hashed`)이고, 내 계정이 목록에 있는지는 내 컴퓨터에서 내 UUID를 해시해 비교해요(아무것도 보내지 않아요).
 - **게임 서버와의 통신**: 모드 전용 통로 `notevocal:*` 로만 해요 (`hello`, `query`, `edit`, `voice_edit`, `voice_delete`, 받는 것은 `hello`, `voices`, `sing`, `blocks`, `result`, `cleared`). 서버가 보낸 가사·목소리 정보를 쓰고, 고친 노트 블록의 좌표와 가사 정보를 보내요.
 - **쓰는 파일**: 게임 폴더의 `notevocal-dev/`(상태, 받은 모듈, 받은 manifest·서명·증명), `.cache/note-vocal/`(소리 엔진 라이브러리와 소리 캐시), `config/notevocal*`(설정, 가사 시트).
 - **모듈이 못 하는 일**: 로더는 모듈을 불러오기 전에 모든 클래스의 바이트코드를 검사해요. 파일·네트워크·프로세스·리플렉션·클래스 로더·네이티브 호출·스레드 생성·Fabric/Mixin·로그인 정보에 닿는 모듈은 시작되지 않아요 (`ModuleScanner`). 소스: `mods/note-vocal-fabric/src/dev/java/kr/noteblock/notevocal/dev/`.

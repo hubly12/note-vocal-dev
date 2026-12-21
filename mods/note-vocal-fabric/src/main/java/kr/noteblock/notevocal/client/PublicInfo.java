@@ -45,10 +45,13 @@ public final class PublicInfo {
         pages.add(new Page("무엇을 보내나요", List.of(
             "받을 때 보내는 건 일반 HTTPS GET 요청이에요. 본문이 없고, 쿠키·토큰·계정 이름·UUID를 담지 않아요.",
             "직접 붙이는 헤더는 User-Agent: " + f.userAgent() + " 하나예요. 그 밖에는 Java 기본 HTTP 클라이언트가 붙이는 표준 헤더(Host 등)만 가요.",
-            "웹서버는 접속한 IP 주소, 시각, 받은 파일 이름을 기록에서 볼 수 있어요.",
             "테스터 명단은 manifest 안에 UUID가 아니라 솔트를 섞은 해시로만 들어 있어요(로더 0.2.2부터). 내 계정이 명단에 있는지는 내 컴퓨터에서 해시해 비교하고, UUID를 보내지 않아요.",
             "게임 서버와는 모드 전용 통로 notevocal:* 로만 이야기해요. 보내는 것: hello(프로토콜 번호, 모드 버전), query(조회할 영역 좌표), edit(고친 노트 블록의 좌표와 가사 정보: 음절, 발음, 길이 방식, 벤드, 이어 부르기), voice_edit(목소리 번호, 이름, 음색 값), voice_delete(목소리 번호).",
             "받는 것: hello, voices, sing, blocks, result, cleared. 서버가 보내 준 가사와 목소리 정보예요.")));
+        pages.add(new Page("접속 기록은 누가 보나요", List.of(
+            "noteblock.kr 앞단의 Cloudflare는 모든 접속의 IP 주소·시각·받은 파일을 처리해요. 우리는 Cloudflare 대시보드의 집계 통계만 볼 수 있고, 요청별 IP 목록은 받지 않아요.",
+            "우리 사이트 서버는 요청별 접속 기록(액세스 로그)을 남기지 않아요. 개발 채널 파일을 받을 때 IP나 시각을 저장하지 않아요.",
+            "모드와는 관계없지만, 사이트는 두 곳에서만 접속 IP를 메모리 안에서 해시로 잠깐 써요: 예전 주소(yax0.cc)에서 넘어올 때 로그인을 1분짜리 일회용 링크로 넘기는 곳(그 링크가 같은 브라우저에서만 쓰이게 IP와 브라우저 정보의 해시로 묶어요), 그리고 인증 코드 시도 횟수 제한(1분). 어디에도 저장하지 않아요.")));
         pages.add(new Page("어떤 파일을 쓰나요", List.of(
             "게임 폴더/" + f.stateFolder() + "/ : state.json(동의, 지금·이전·대기 모듈, 적용 기록), modules/ (받은 모듈 jar), releases/<번호>/ (받은 manifest, 서명, 증명).",
             "게임 폴더/.cache/note-vocal/ : 소리 엔진 라이브러리(해시 이름 폴더)와 audio/ (한 번 부른 노트의 캐시).",

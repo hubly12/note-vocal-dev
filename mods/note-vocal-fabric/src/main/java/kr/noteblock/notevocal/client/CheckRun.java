@@ -162,6 +162,10 @@ public final class CheckRun {
                 open[0] = new PublicInfoScreen(null, STUB_PANEL, 1);
                 name = "public-info";
             }
+            case 8 -> {
+                open[0] = new PublicInfoScreen(null, STUB_PANEL, 2);
+                name = "public-info-2";
+            }
             default -> {
                 say("screens done");
                 mc.stop();
